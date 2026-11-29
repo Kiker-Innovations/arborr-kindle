@@ -4,3 +4,5 @@ unused_args = false
 self = false
 globals = { "G_reader_settings", "G_defaults" }
 max_line_length = 140
+-- Roteiro do simulador: guarda o estado entre a biblioteca e o leitor em globais de propósito.
+files["tools/simulador-kindle/tutorial.koplugin/main.lua"] = { globals = { "ARBORR_TOUR_STARTED", "ARBORR_TOUR_READER" } }
