@@ -1,0 +1,716 @@
+--[[--
+Arborr para KOReader: o e-reader alimenta a trilha de estudos.
+
+- Pareia o aparelho com a conta (código + QR, RFC 8628), sem digitar senha no e-reader.
+- Manda destaques, notas, progresso e tempo de leitura do livro aberto (fila offline).
+- Mostra o tópico da trilha ligado ao livro; no fim do livro, oferece concluir o tópico.
+- "O que estudar agora" e download da trilha em EPUB.
+
+Nunca liga o Wi-Fi sozinho: em segundo plano só sincroniza se já houver rede (fechar o livro,
+suspender, reconectar). Ações do menu pedem a rede como o resto do KOReader.
+
+@module koplugin.Arborr
+]]
+
+local ButtonDialog = require("ui/widget/buttondialog")
+local ConfirmBox = require("ui/widget/confirmbox")
+local DataStorage = require("datastorage")
+local Device = require("device")
+local Dispatcher = require("dispatcher")
+local InfoMessage = require("ui/widget/infomessage")
+local InputDialog = require("ui/widget/inputdialog")
+local KeyValuePage = require("ui/widget/keyvaluepage")
+local LuaSettings = require("luasettings")
+local Menu = require("ui/widget/menu")
+local NetworkMgr = require("ui/network/manager")
+local QRMessage = require("ui/widget/qrmessage")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local logger = require("logger")
+local util = require("util")
+local T = require("ffi/util").template
+-- Nomes `arborr_*`: o `package.loaded` é global no KOReader, e um `require("api")` genérico
+-- colidiria com o módulo de outro plugin.
+local Api = require("arborr_api")
+local Queue = require("arborr_queue")
+
+--- Intervalo entre duas viradas de página acima disto não é leitura (o aparelho ficou parado).
+local IDLE_SECONDS = 300
+--- Tempo de leitura guardado por livro: 30 dias bastam (o servidor já tem o resto).
+local KEEP_DAYS = 30
+
+local Arborr = WidgetContainer:extend{
+    name = "arborr",
+    -- Carrega também no gerenciador de arquivos: parear, "o que estudar agora" e baixar trilha
+    -- não dependem de livro aberto. Tudo que lê o livro confere `self.ui.document`.
+    is_doc_only = false,
+}
+
+function Arborr:init()
+    self.store = LuaSettings:open(DataStorage:getSettingsDir() .. "/arborr.lua")
+    self.cfg = self.store:readSetting("cfg") or {}
+    self.queue = self.store:readSetting("queue") or { items = {} }
+    self.reading = self.store:readSetting("reading") or {}
+    self.books = self.store:readSetting("books") or {}
+    self.synced = self.store:readSetting("synced") or {}
+    -- Chaves (`pos|texto`) dos destaques que existiam na última coleta, por livro: o que sumir
+    -- delas foi apagado no aparelho e é apagado no Arborr também.
+    self.known = self.store:readSetting("known") or {}
+    self.api = Api.new{ cfg = self.cfg, save = function() self:save() end }
+    self:onDispatcherRegisterActions()
+    self.ui.menu:registerToMainMenu(self)
+end
+
+function Arborr:save()
+    self.store:saveSetting("cfg", self.cfg)
+    self.store:saveSetting("queue", self.queue)
+    self.store:saveSetting("reading", self.reading)
+    self.store:saveSetting("books", self.books)
+    self.store:saveSetting("synced", self.synced)
+    self.store:saveSetting("known", self.known)
+    self.store:flush()
+end
+
+function Arborr:onDispatcherRegisterActions()
+    Dispatcher:registerAction("arborr_sync", {
+        category = "none", event = "ArborrSync", title = "Arborr: sincronizar agora", general = true,
+    })
+end
+
+local function notify(text, timeout)
+    UIManager:show(InfoMessage:new{ text = text, timeout = timeout })
+end
+
+--- Mostra "aguarde" ANTES da chamada bloqueante (a tela de e-ink só atualiza depois do
+--- `forceRePaint`) e fecha ao terminar.
+local function busy(text, fn)
+    local msg = InfoMessage:new{ text = text }
+    UIManager:show(msg)
+    UIManager:forceRePaint()
+    local ok, err = pcall(fn)
+    UIManager:close(msg)
+    if not ok then
+        logger.err("Arborr:", err)
+        notify("Arborr: algo deu errado. Detalhes no crash.log.")
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Livro aberto
+-- ---------------------------------------------------------------------------
+
+function Arborr:docHash()
+    if not self.ui.document then return nil end
+    local hash = self.ui.doc_settings and self.ui.doc_settings:readSetting("partial_md5_checksum")
+    if not hash and self.ui.document.file then hash = util.partialMD5(self.ui.document.file) end
+    return hash
+end
+
+function Arborr:bookMeta()
+    local props = self.ui.doc_props or {}
+    local title = props.display_title or props.title or "Sem título"
+    local author = (props.authors or ""):gsub("\n", ", ")
+    return title:sub(1, 300), author:sub(1, 300)
+end
+
+function Arborr:progress()
+    local doc = self.ui.document
+    local percent
+    if doc.info.has_pages then
+        percent = self.ui.paging:getLastPercent()
+    else
+        percent = self.ui.rolling:getLastPercent()
+    end
+    local ok, chapter = pcall(function()
+        return self.ui.toc:getTocTitleByPage(self.ui:getCurrentPage())
+    end)
+    percent = math.max(0, math.min(1, tonumber(percent) or 0))
+    return { percent = percent, chapter = ok and chapter ~= "" and chapter or nil }
+end
+
+--- Posição estável do destaque: xpointer no EPUB; página + coordenada no PDF.
+local function positionOf(a)
+    if type(a.pos0) == "string" then return a.pos0 end
+    if type(a.pos0) == "table" then
+        return string.format("p%s:%d,%d", tostring(a.pos0.page or a.pageno),
+            math.floor(a.pos0.x or 0), math.floor(a.pos0.y or 0))
+    end
+    return a.pageno and ("p" .. tostring(a.pageno)) or nil
+end
+
+local function cleanText(a)
+    local text = a.text or ""
+    if util.cleanupSelectedText then text = util.cleanupSelectedText(text) end
+    return text:sub(1, 5000)
+end
+
+--- Chaves de TODOS os destaques do livro agora (para descobrir os apagados).
+function Arborr:currentKeys()
+    local keys = {}
+    for _, a in ipairs(self.ui.annotation and self.ui.annotation.annotations or {}) do
+        if a.drawer then
+            local text = cleanText(a)
+            if text ~= "" then keys[Queue.key({ pos = positionOf(a), text = text })] = true end
+        end
+    end
+    return keys
+end
+
+--- Destaques novos ou editados desde a última vez que entraram na fila.
+function Arborr:newHighlights(hash)
+    local since = self.synced[hash] or ""
+    local latest = since
+    local out = {}
+    local annotations = self.ui.annotation and self.ui.annotation.annotations or {}
+    for _, a in ipairs(annotations) do
+        -- Sem `drawer` = marcador de página, não destaque.
+        local stamp = a.datetime_updated or a.datetime or ""
+        if a.drawer and stamp > since then
+            local text = cleanText(a)
+            if text ~= "" or (a.note and a.note ~= "") then
+                out[#out + 1] = {
+                    text = text,
+                    note = a.note and a.note ~= "" and a.note:sub(1, 10000) or nil,
+                    chapter = a.chapter and a.chapter:sub(1, 300) or nil,
+                    page = (a.pageref or a.pageno) and tostring(a.pageref or a.pageno) or nil,
+                    pos = positionOf(a),
+                    color = a.color,
+                    at = a.datetime,
+                }
+            end
+            if stamp > latest then latest = stamp end
+        end
+    end
+    return out, latest
+end
+
+-- --- tempo de leitura ---
+
+function Arborr:addReading(secs)
+    local hash = self.doc_hash
+    if not hash or secs <= 0 then return end
+    local day = os.date("%Y-%m-%d")
+    local days = self.reading[hash] or {}
+    days[day] = math.min(86400, (days[day] or 0) + secs)
+    self.reading[hash] = days
+end
+
+--- Conta o intervalo desde a última atividade (se não passou do ocioso) e reinicia o relógio.
+function Arborr:tick()
+    local now = os.time()
+    if self.last_activity then
+        local delta = now - self.last_activity
+        if delta > 0 and delta <= IDLE_SECONDS then self:addReading(delta) end
+    end
+    self.last_activity = now
+end
+
+function Arborr:pruneReading(hash)
+    local cutoff = os.date("%Y-%m-%d", os.time() - KEEP_DAYS * 86400)
+    for day in pairs(self.reading[hash] or {}) do
+        if day < cutoff then self.reading[hash][day] = nil end
+    end
+end
+
+--- Livro aberto → fila (sem rede). Destaques já enfileirados avançam a marca `synced`.
+function Arborr:collect()
+    local hash = self.doc_hash
+    if not hash then return end
+    self:tick()
+    self:pruneReading(hash)
+    local title, author = self:bookMeta()
+    local highlights, latest = self:newHighlights(hash)
+    local current = self:currentKeys()
+    local deleted = Queue.removed(self.known[hash], current)
+    self.known[hash] = current
+    Queue.put(self.queue, {
+        docHash = hash,
+        title = title,
+        author = author,
+        progress = self:progress(),
+        days = self.reading[hash],
+        highlights = highlights,
+        deleted = deleted,
+    })
+    self.synced[hash] = latest
+    self:save()
+end
+
+-- ---------------------------------------------------------------------------
+-- Sincronização
+-- ---------------------------------------------------------------------------
+
+--- Esvazia a fila em lotes. Rede/5xx/401: para e tenta depois. 4xx de validação: descarta o
+--- lote (repetir daria o mesmo erro para sempre e travaria a fila). Devolve `ok, err`.
+function Arborr:drain()
+    if not self.api:isPaired() then return false, "Pareie o aparelho primeiro." end
+    for _ = 1, 20 do
+        if not next(self.queue.items or {}) then break end
+        local payload, sent = Queue.batch(self.queue)
+        local data, err, code = self.api:syncBooks(payload)
+        if data then
+            Queue.ack(self.queue, sent)
+            for _, b in ipairs(data.books or {}) do
+                if not self.api:isnull(b.docHash) then self.books[b.docHash] = self.api:plain(b) end
+            end
+        elseif code and code >= 400 and code < 500 and code ~= 401 and code ~= 429 then
+            logger.warn("Arborr: lote recusado e descartado:", code, err)
+            Queue.drop(self.queue, sent)
+        else
+            self:save()
+            return false, err
+        end
+    end
+    self:save()
+    return true
+end
+
+--- Em segundo plano: só se já houver rede. Nunca liga o Wi-Fi.
+function Arborr:backgroundSync()
+    if not self.api:isPaired() or not next(self.queue.items or {}) then return end
+    if NetworkMgr:isOnline() then
+        local ok, err = self:drain()
+        if not ok then logger.info("Arborr: sincronização adiada:", err) end
+    end
+end
+
+function Arborr:syncNow()
+    if self.doc_hash then self:collect() end
+    NetworkMgr:runWhenOnline(function()
+        busy("Arborr: sincronizando…", function()
+            local ok, err = self:drain()
+            if ok then
+                notify("Arborr: tudo sincronizado.", 3)
+            else
+                notify("Arborr: " .. tostring(err) .. "\nFica na fila e vai na próxima.")
+            end
+        end)
+    end)
+end
+
+function Arborr:onArborrSync()
+    self:syncNow()
+    return true
+end
+
+-- ---------------------------------------------------------------------------
+-- Eventos
+-- ---------------------------------------------------------------------------
+
+function Arborr:onReaderReady()
+    self.doc_hash = self:docHash()
+    self.last_activity = os.time()
+    -- Atualiza o vínculo do livro (para o menu e o fim do livro) se já houver rede.
+    UIManager:scheduleIn(3, function()
+        if self.doc_hash and self.api:isPaired() and NetworkMgr:isOnline() then
+            self:collect()
+            self:backgroundSync()
+        end
+    end)
+end
+
+function Arborr:onPageUpdate()
+    if self.doc_hash then self:tick() end
+end
+
+function Arborr:onAnnotationsModified()
+    if not self.doc_hash then return end
+    -- Junta rajadas (destacar várias frases seguidas) num envio só.
+    UIManager:unschedule(self.annotationsTask)
+    self.annotationsTask = self.annotationsTask or function()
+        self:collect()
+        self:backgroundSync()
+    end
+    UIManager:scheduleIn(15, self.annotationsTask)
+end
+
+function Arborr:onSuspend()
+    if self.doc_hash then
+        self:collect()
+        self:backgroundSync()
+    end
+    -- Aparelho dormindo não está lendo.
+    self.last_activity = nil
+end
+
+function Arborr:onResume()
+    if self.doc_hash then self.last_activity = os.time() end
+end
+
+function Arborr:onCloseDocument()
+    if self.annotationsTask then UIManager:unschedule(self.annotationsTask) end
+    if self.doc_hash then
+        self:collect()
+        self:backgroundSync()
+    end
+    self.doc_hash = nil
+end
+
+function Arborr:onNetworkConnected()
+    UIManager:scheduleIn(2, function() self:backgroundSync() end)
+end
+
+function Arborr:onEndOfBook()
+    local b = self.doc_hash and self.books[self.doc_hash]
+    local link = b and not self.api:isnull(b.link) and b.link
+    if not link or not link.canComplete then return end
+    -- Depois do diálogo de fim de livro do próprio KOReader, por cima dele.
+    UIManager:scheduleIn(1, function()
+        UIManager:show(ConfirmBox:new{
+            text = T("Fim do livro.\n\nMarcar “%1” como concluído no tópico “%2” (%3)?",
+                link.resourceTitle, link.nodeLabel, link.roadmapTitle),
+            ok_text = "Concluir",
+            ok_callback = function() self:completeTopic(b) end,
+        })
+    end)
+end
+
+function Arborr:onFlushSettings()
+    self:save()
+end
+
+function Arborr:onCloseWidget()
+    if self.pollTask then UIManager:unschedule(self.pollTask) end
+    if self.annotationsTask then UIManager:unschedule(self.annotationsTask) end
+end
+
+-- ---------------------------------------------------------------------------
+-- Pareamento (RFC 8628)
+-- ---------------------------------------------------------------------------
+
+function Arborr:stopPairing()
+    if self.pollTask then UIManager:unschedule(self.pollTask) end
+    self.pollTask = nil
+    if self.pairDialog then UIManager:close(self.pairDialog) end
+    self.pairDialog = nil
+end
+
+function Arborr:pair()
+    NetworkMgr:runWhenOnline(function()
+        local name = (T("%1 (KOReader)", Device.model or "Aparelho")):sub(1, 60)
+        local res, err
+        busy("Arborr: pedindo código…", function() res, err = self.api:startPairing(name) end)
+        if not res then return notify("Arborr: " .. tostring(err)) end
+
+        local interval = tonumber(res.interval) or 5
+        local deadline = os.time() + (tonumber(res.expires_in) or 600)
+        local where = res.verification_uri:gsub("^https?://", "")
+        self.pairDialog = ButtonDialog:new{
+            title = T("No celular, já logado no Arborr, abra\n%1\ne digite o código:\n\n%2\n\nVale 10 minutos.",
+                where, res.user_code),
+            title_align = "center",
+            buttons = {{
+                {
+                    text = "Mostrar QR",
+                    callback = function()
+                        UIManager:show(QRMessage:new{
+                            text = res.verification_uri_complete,
+                            title = res.user_code,
+                        })
+                    end,
+                },
+                { text = "Cancelar", callback = function() self:stopPairing() end },
+            }},
+        }
+        UIManager:show(self.pairDialog)
+
+        self.pollTask = function()
+            if os.time() > deadline then
+                self:stopPairing()
+                return notify("Arborr: o código venceu. Pareie de novo.")
+            end
+            local status = self.api:pollPairing(res.device_code)
+            if status == "ok" then
+                self:stopPairing()
+                notify("Arborr: aparelho conectado.", 3)
+                if self.doc_hash then self:collect() end
+                self:backgroundSync()
+            elseif status == "access_denied" then
+                self:stopPairing()
+                notify("Arborr: o pedido foi recusado no celular.")
+            elseif status == "expired_token" then
+                self:stopPairing()
+                notify("Arborr: o código venceu. Pareie de novo.")
+            else
+                -- RFC 8628 §3.5: `slow_down` soma 5 s ao intervalo, para sempre.
+                if status == "slow_down" then interval = interval + 5 end
+                UIManager:scheduleIn(interval, self.pollTask)
+            end
+        end
+        UIManager:scheduleIn(interval, self.pollTask)
+    end)
+end
+
+function Arborr:unpair()
+    UIManager:show(ConfirmBox:new{
+        text = "Desconectar este aparelho do Arborr?\n\nO que ainda não foi enviado continua guardado e vai quando você parear de novo.",
+        ok_text = "Desconectar",
+        ok_callback = function()
+            self.api:forget()
+            notify("Arborr: aparelho desconectado. Para revogar de vez, remova-o em arborr.com.br/kindle.")
+        end,
+    })
+end
+
+-- ---------------------------------------------------------------------------
+-- Tópico do livro
+-- ---------------------------------------------------------------------------
+
+function Arborr:completeTopic(b)
+    local link = b.link
+    NetworkMgr:runWhenOnline(function()
+        busy("Arborr: concluindo…", function()
+            local data, err = self.api:checkResource(link.roadmapId, link.resourceId)
+            if not data then return notify("Arborr: " .. tostring(err)) end
+            link.resourceChecked = true
+            link.canComplete = false
+            link.nodeStatus = data.status or link.nodeStatus
+            self:save()
+            if data.status == "done" then
+                notify(T("Tópico “%1” concluído no Arborr.", link.nodeLabel))
+            else
+                notify(T("Livro marcado. O tópico “%1” ainda tem outros itens.", link.nodeLabel))
+            end
+        end)
+    end)
+end
+
+local STATUS = { not_started = "não iniciado", in_progress = "em andamento", done = "concluído" }
+
+function Arborr:showTopic()
+    if not self.api:isPaired() then return self:pair() end
+    self:collect()
+    NetworkMgr:runWhenOnline(function()
+        local _, err
+        busy("Arborr: buscando o tópico…", function() _, err = self:drain() end)
+        local b = self.books[self.doc_hash]
+        if not b then
+            return notify("Arborr: o livro ainda não chegou ao Arborr. " .. tostring(err or ""))
+        end
+        if not self.api:isnull(b.link) then
+            return self:showLinked(b)
+        end
+        local list, serr
+        busy("Arborr: procurando nas suas trilhas…", function() list, serr = self.api:suggestions(b.id) end)
+        if not list then return notify("Arborr: " .. tostring(serr)) end
+        self:showSuggestions(b, list)
+    end)
+end
+
+function Arborr:showLinked(b)
+    local l = b.link
+    local percent = self.api:isnull(b.percent) and 0 or math.floor((b.percent or 0) * 100 + 0.5)
+    local minutes = math.floor((b.readingSeconds or 0) / 60 + 0.5)
+    local estimate = self.api:isnull(l.estimateMinutes) and "" or T(" (estimativa: %1 min)", l.estimateMinutes)
+    local buttons = {}
+    if l.canComplete then
+        buttons[#buttons + 1] = { { text = "Concluir tópico", callback = function()
+            UIManager:close(self.topicDialog)
+            self:completeTopic(b)
+        end } }
+    end
+    buttons[#buttons + 1] = { { text = "Fechar", callback = function() UIManager:close(self.topicDialog) end } }
+    self.topicDialog = ButtonDialog:new{
+        title = T("%1\n\nTrilha: %2\nTópico: %3 (%4)\nLido: %5%\nLeitura: %6 min%7",
+            l.resourceTitle, l.roadmapTitle, l.nodeLabel, STATUS[l.nodeStatus] or l.nodeStatus,
+            percent, minutes, estimate),
+        buttons = buttons,
+    }
+    UIManager:show(self.topicDialog)
+end
+
+function Arborr:showSuggestions(b, list)
+    local buttons = {}
+    for _, s in ipairs(list) do
+        buttons[#buttons + 1] = { {
+            text = T("%1 — %2", s.nodeLabel, s.roadmapTitle),
+            callback = function()
+                UIManager:close(self.topicDialog)
+                local view, err
+                busy("Arborr: vinculando…", function() view, err = self.api:linkBook(b.id, s.roadmapId, s.resourceId) end)
+                if not view then return notify("Arborr: " .. tostring(err)) end
+                self.books[self.doc_hash] = self.api:plain(view)
+                self:save()
+                self:showLinked(self.books[self.doc_hash])
+            end,
+        } }
+    end
+    buttons[#buttons + 1] = { { text = "Fechar", callback = function() UIManager:close(self.topicDialog) end } }
+    self.topicDialog = ButtonDialog:new{
+        title = #list > 0 and "Este livro ainda não está em nenhum tópico. É um destes?"
+            or ("Nenhum tópico com um livro parecido nas suas trilhas.\n\n"
+                .. "Adicione o livro como recurso do tópico no Arborr, ou vincule em arborr.com.br/kindle."),
+        buttons = buttons,
+    }
+    UIManager:show(self.topicDialog)
+end
+
+-- ---------------------------------------------------------------------------
+-- O que estudar agora / baixar trilha
+-- ---------------------------------------------------------------------------
+
+local function showMenu(title, items)
+    local menu
+    menu = Menu:new{
+        title = title,
+        item_table = items,
+        covers_fullscreen = true,
+        is_borderless = true,
+        is_popout = false,
+        close_callback = function() UIManager:close(menu) end,
+    }
+    UIManager:show(menu)
+end
+
+function Arborr:showNextUp()
+    if not self.api:isPaired() then return self:pair() end
+    NetworkMgr:runWhenOnline(function()
+        local folders, next_up, err
+        busy("Arborr: buscando o que estudar…", function()
+            folders, err = self.api:folders()
+            if folders then next_up, err = self.api:nextUp() end
+        end)
+        if not next_up then return notify("Arborr: " .. tostring(err)) end
+        local names = {}
+        for _, f in ipairs(folders) do names[f.id] = f.name end
+        local pairs_ = {}
+        for _, n in ipairs(next_up) do
+            if type(n.top) == "table" then
+                pairs_[#pairs_ + 1] = { names[n.folderId] or "Pasta", n.top.label }
+                if n.top.reason and n.top.reason ~= "" then pairs_[#pairs_ + 1] = { "", n.top.reason } end
+                pairs_[#pairs_ + 1] = "----"
+            end
+        end
+        if #pairs_ == 0 then
+            return notify("Arborr: nenhuma recomendação agora. Ela vem do grafo de conhecimento de cada pasta: "
+                .. "gere o grafo no Arborr ou conclua um pré-requisito.")
+        end
+        UIManager:show(KeyValuePage:new{ title = "O que estudar agora", kv_pairs = pairs_ })
+    end)
+end
+
+local function slug(s)
+    s = (s or "trilha"):lower():gsub("[^%w]+", "-"):gsub("^-+", ""):gsub("-+$", "")
+    return s ~= "" and s:sub(1, 60) or "trilha"
+end
+
+function Arborr:downloadTrail(r)
+    local home = G_reader_settings:readSetting("home_dir") or Device.home_dir or DataStorage:getDataDir()
+    local dir = home .. "/Arborr"
+    util.makePath(dir)
+    local path = dir .. "/" .. slug(r.title) .. ".epub"
+    local part = path .. ".part"
+    busy(T("Arborr: baixando “%1”…", r.title), function()
+        -- Baixa em `.part` e só renomeia no fim: queda de rede no meio não deixa um EPUB quebrado
+        -- com o nome certo na biblioteca.
+        local data, err = self.api:downloadEpub(r.id, part)
+        if not data then
+            os.remove(part)
+            return notify("Arborr: " .. tostring(err))
+        end
+        os.remove(path)
+        os.rename(part, path)
+        notify(T("Salvo em %1", path))
+    end)
+end
+
+function Arborr:showTrails()
+    if not self.api:isPaired() then return self:pair() end
+    NetworkMgr:runWhenOnline(function()
+        local list, err
+        busy("Arborr: buscando suas trilhas…", function() list, err = self.api:roadmaps() end)
+        if not list then return notify("Arborr: " .. tostring(err)) end
+        if #list == 0 then return notify("Arborr: nenhuma trilha ainda.") end
+        local items = {}
+        for _, r in ipairs(list) do
+            local p = type(r.progress) == "table" and r.progress or { done = 0, total = 0 }
+            items[#items + 1] = {
+                text = r.title,
+                mandatory = T("%1/%2", p.done or 0, p.total or 0),
+                callback = function() self:downloadTrail(r) end,
+            }
+        end
+        showMenu("Baixar trilha (EPUB)", items)
+    end)
+end
+
+function Arborr:editServer()
+    local dialog
+    dialog = InputDialog:new{
+        title = "Servidor do Arborr",
+        input = self.api:baseUrl(),
+        description = "Só mude para testar com um Arborr local.",
+        buttons = {{
+            { text = "Cancelar", id = "close", callback = function() UIManager:close(dialog) end },
+            {
+                text = "Salvar",
+                is_enter_default = true,
+                callback = function()
+                    local url = dialog:getInputText():gsub("%s+", "")
+                    self.cfg.base_url = url ~= "" and url or nil
+                    -- Outro servidor = outra conta: o token daqui não vale lá.
+                    self.api:forget()
+                    UIManager:close(dialog)
+                end,
+            },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+-- ---------------------------------------------------------------------------
+-- Menu
+-- ---------------------------------------------------------------------------
+
+function Arborr:addToMainMenu(menu_items)
+    menu_items.arborr = {
+        text = "Arborr",
+        sorting_hint = "tools",
+        sub_item_table_func = function()
+            local paired = self.api:isPaired()
+            local items = {
+                {
+                    text = paired and "Aparelho conectado — desconectar" or "Parear com o Arborr",
+                    keep_menu_open = false,
+                    callback = function()
+                        if self.api:isPaired() then self:unpair() else self:pair() end
+                    end,
+                },
+            }
+            if self.ui.document then
+                items[#items + 1] = {
+                    text = "Tópico deste livro",
+                    enabled_func = function() return self.api:isPaired() end,
+                    callback = function() self:showTopic() end,
+                }
+            end
+            items[#items + 1] = {
+                text = "O que estudar agora",
+                enabled_func = function() return self.api:isPaired() end,
+                callback = function() self:showNextUp() end,
+            }
+            items[#items + 1] = {
+                text = "Baixar trilha (EPUB)",
+                enabled_func = function() return self.api:isPaired() end,
+                callback = function() self:showTrails() end,
+            }
+            items[#items + 1] = {
+                text_func = function()
+                    local n = Queue.pending(self.queue)
+                    return n > 0 and T("Sincronizar agora (%1 na fila)", n) or "Sincronizar agora"
+                end,
+                enabled_func = function() return self.api:isPaired() end,
+                callback = function() self:syncNow() end,
+            }
+            items[#items + 1] = {
+                text = "Servidor",
+                separator = true,
+                callback = function() self:editServer() end,
+            }
+            return items
+        end,
+    }
+end
+
+return Arborr

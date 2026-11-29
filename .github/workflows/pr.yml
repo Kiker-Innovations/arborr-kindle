@@ -1,0 +1,32 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    name: Lint + testes do plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
+
+      # LuaJIT é o runtime do KOReader; `lua-check` é o pacote do luacheck no Ubuntu.
+      - name: LuaJIT + luacheck
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq luajit lua-check
+
+      - name: Lint
+        run: make lint
+
+      - name: Testes
+        run: make test
