@@ -16,7 +16,7 @@ no Arborr, o token é apagado.
 local Api = {}
 Api.__index = Api
 
-Api.VERSION = "0.1.0"
+Api.VERSION = "0.1.1"
 Api.DEFAULT_BASE_URL = "https://api.arborr.com.br"
 
 --- Timeouts (s, por bloco / total). Curtos: tudo aqui roda na thread da interface.
