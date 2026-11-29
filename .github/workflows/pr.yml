@@ -1,6 +1,10 @@
 name: PR Checks
 
+# Repo só tem develop e main: o trabalho entra direto em develop, então o CI roda no push também.
 on:
+  push:
+    branches:
+      - develop
   pull_request:
     branches:
       - develop

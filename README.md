@@ -10,6 +10,7 @@ Plugin do [KOReader](https://koreader.rocks) que liga o seu e-reader à sua tril
 - **Baixar a trilha em EPUB**: um capítulo por tópico, salvo na pasta `Arborr/` do aparelho.
 - **Sem senha no Kindle**: o aparelho mostra um código e um QR; você aprova no celular.
 - **Funciona sem rede**: o que não deu para enviar fica numa fila e vai quando houver Wi-Fi.
+- **Atualiza sem cabo**: avisa quando sai versão nova e instala pelo próprio Kindle.
 
 O mesmo plugin roda no Kobo, PocketBook e Android (qualquer lugar com KOReader).
 
@@ -149,6 +150,20 @@ respeitando a ordem do checklist e os pré-requisitos da trilha).
 | <img src="docs/prints/12-estudar-agora.png" alt="Recomendações por pasta" width="300"> | <img src="docs/prints/13-baixar-trilha.png" alt="Lista de trilhas para baixar em EPUB" width="300"> |
 
 A trilha baixada vai para a pasta `Arborr/` do Kindle: um livro com um capítulo por tópico.
+
+### Atualizar o plugin sem cabo
+
+Instalou uma vez pelo USB, não precisa mais: com Wi-Fi ligado o plugin confere (no máximo uma vez
+por dia) se saiu versão nova aqui nas Releases e avisa. Em Ferramentas › Arborr o item vira
+**Atualizar Arborr (versão atual → nova)**: ele mostra as novidades, baixa o zip da release, troca a
+pasta do plugin e pede para reiniciar o KOReader. Sem aviso, **Procurar atualização** confere na hora.
+
+| Item no menu | Já está na mais nova |
+|---|---|
+| <img src="docs/prints/03-menu-arborr.png" alt="Menu do Arborr com Procurar atualização" width="300"> | <img src="docs/prints/17-atualizacao.png" alt="Aviso: você já tem a versão mais nova" width="300"> |
+
+A troca é segura: a versão nova é extraída ao lado, conferida e só então entra no lugar; se algo
+falhar no meio, a versão atual continua. Configurações, pareamento e fila não são tocados.
 
 ### Mais
 
