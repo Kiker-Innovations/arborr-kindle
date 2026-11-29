@@ -33,6 +33,12 @@ when_to_use: >-
    outro plugin. Todo `require` no topo do arquivo (o loader só põe a pasta no `package.path`
    enquanto carrega o `main.lua`).
 5. **Repo público.** Nenhum segredo, nenhuma URL interna. Só `https://api.arborr.com.br`.
+6. **`UIManager:unschedule(nil)` é assert** no KOReader em modo debug: crie a tarefa antes de
+   desagendar. **`QRMessage` sem `width`/`height` desenha o QR no tamanho nativo** (ilegível):
+   sempre passe ~80% do lado menor da tela.
+7. **Sem KPM.** O repositório oficial do KPM recusa plugins de KOReader
+   (KindleModding/repo#4); instalação é por USB ou pelo plugin AppStore (tópico `koreader-plugin`).
+   Não abra PR lá.
 
 ## Módulos
 
@@ -93,8 +99,17 @@ checklist; a mensagem de recusa dele aparece como veio.
 - `make test` = `luajit spec/run.lua`: asserts puros, servidor e JSON falsos (sem luarocks, sem
   busted — é o que o CI tem com `apt install luajit lua-check`). Teste novo vai no mesmo arquivo.
 - `make lint` = `luacheck` (`std = "luajit"`, globais do KOReader) + `check-skills.mjs`.
-- Emulador: KOReader do macOS/Linux, `make install-mac` (põe o repo em `extra_plugin_paths`), menu
-  Arborr › Servidor → `http://localhost:3001`. Não há hot reload: reinicie o KOReader.
+- **Simulador (`tools/simulador-kindle/`, `make prints`)**: KOReader OFICIAL (build Linux da versão
+  fixada) num container com a tela do Paperwhite 10ª geração (`EMULATE_READER_W/H/DPI`,
+  `EMULATE_BB_TYPE=BB8`), `SDL_VIDEODRIVER=dummy`, pt_BR, `color_rendering = false` e um user patch
+  que tira os atalhos de teclado (Paperwhite não tem). O `tutorial.koplugin` (só do simulador, liga
+  com `ARBORR_TOUR=1`) executa os passos e salva prints com `Screen:shot`; `aprovar.py` faz o papel
+  do celular; `prints-web.mjs` (Playwright) tira os do Arborr web. Rodar com o Arborr local e conta
+  de teste. Cuidado: cada rodada pede 1 código e o limite é 10/15 min por IP. O livro de exemplo
+  (`livro.py`, Dom Casmurro, domínio público) sai byte a byte igual — mesmo `docHash` toda vez.
+  Achou dois bugs que teste puro não pega: QR minúsculo e `unschedule(nil)`.
+- Emulador com tela: KOReader do macOS/Linux, `make install-mac` (põe o repo em
+  `extra_plugin_paths`), menu Arborr › Servidor → `http://localhost:3001`. Sem hot reload.
 
 ## Release
 
