@@ -62,6 +62,10 @@ encerram). O `device_token` NÃO rotaciona e é trocado em `/api/devices/session
   `percent` de `paging`/`rolling:getLastPercent()`, capítulo de `toc:getTocTitleByPage`, destaques de
   `ui.annotation.annotations` com `drawer` e carimbo `datetime_updated|datetime` > `synced[hash]`) e
   faz `Queue.put`. A marca `synced` avança AO ENFILEIRAR — a fila é persistente.
+- **Apagados**: `known[hash]` guarda as chaves (`pos|texto`) da última coleta; `Queue.removed`
+  devolve as que sumiram e elas vão em `deleted` (o servidor recalcula a chave e apaga só o que veio
+  do KOReader). Primeira coleta de um livro (`known` vazio) não apaga nada. Desfazer (recriar o mesmo
+  trecho) tira da lista de apagados. Destaque só com nota (sem texto) não é rastreado.
 - `drain()`: até 20 lotes. 2xx → `ack` (tira exatamente a fotografia mandada; nota editada durante
   a requisição é outra tabela e fica) e guarda a view do livro. 4xx de validação → `drop` + log
   (senão travaria a fila para sempre). Rede/5xx/401/429 → para e tenta depois.

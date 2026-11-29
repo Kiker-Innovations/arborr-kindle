@@ -27,8 +27,31 @@ function Queue.key(h)
     return (h.pos or "") .. "|" .. (h.text or "")
 end
 
+--- Volta da chave para `{ pos, text }` (o que o servidor precisa para apagar). Posição nunca tem
+--- `|` (xpointer do EPUB, `p3:10,20` do PDF), então o primeiro `|` separa.
+function Queue.parseKey(k)
+    local pos, text = k:match("^([^|]*)|(.*)$")
+    if not pos then return { text = k } end
+    return { pos = pos ~= "" and pos or nil, text = text }
+end
+
+--- Chaves que existiam (`known`) e sumiram (`current`): destaques apagados no aparelho.
+--- `known == nil` = primeira vez que este livro é visto: nada a apagar.
+function Queue.removed(known, current)
+    local out = {}
+    if not known then return out end
+    local keys = {}
+    for k in pairs(known) do
+        if not current[k] then keys[#keys + 1] = k end
+    end
+    table.sort(keys)
+    for i, k in ipairs(keys) do out[i] = Queue.parseKey(k) end
+    return out
+end
+
 local function isEmpty(e)
     return e.progress == nil and count(e.highlights) == 0 and count(e.days) == 0
+        and count(e.deleted) == 0
 end
 
 --- Junta `item` na fila. `item = { docHash, title, author, progress?, days?, highlights? }`.
@@ -36,17 +59,27 @@ function Queue.put(state, item)
     state.items = state.items or {}
     local e = state.items[item.docHash]
     if not e then
-        e = { docHash = item.docHash, highlights = {}, days = {} }
+        e = { docHash = item.docHash, highlights = {}, days = {}, deleted = {} }
         state.items[item.docHash] = e
     end
+    e.deleted = e.deleted or {}
     e.title = item.title or e.title
     e.author = item.author or e.author or ""
     if item.progress then e.progress = item.progress end
     for day, secs in pairs(item.days or {}) do
         if (e.days[day] or 0) < secs then e.days[day] = secs end
     end
+    -- Apagados primeiro: um destaque ainda não enviado nem precisa ir. Depois os novos — recriar o
+    -- mesmo trecho (desfazer) tira ele da lista de apagados.
+    for _, d in ipairs(item.deleted or {}) do
+        local k = Queue.key(d)
+        e.highlights[k] = nil
+        e.deleted[k] = d
+    end
     for _, h in ipairs(item.highlights or {}) do
-        e.highlights[Queue.key(h)] = h
+        local k = Queue.key(h)
+        e.deleted[k] = nil
+        e.highlights[k] = h
     end
     return state
 end
@@ -54,7 +87,7 @@ end
 function Queue.pending(state)
     local n = 0
     for _, e in pairs(state.items or {}) do
-        n = n + 1 + count(e.highlights)
+        n = n + 1 + count(e.highlights) + count(e.deleted)
     end
     return n
 end
@@ -79,6 +112,14 @@ function Queue.batch(state)
         end
         local days = {}
         for d, s in pairs(e.days) do days[d] = s end
+        local dkeys = {}
+        for k in pairs(e.deleted or {}) do dkeys[#dkeys + 1] = k end
+        table.sort(dkeys)
+        local dels, sentDels = {}, {}
+        for i = 1, math.min(#dkeys, Queue.MAX_HIGHLIGHTS) do
+            dels[i] = e.deleted[dkeys[i]]
+            sentDels[dkeys[i]] = dels[i]
+        end
         items[#items + 1] = {
             docHash = hash,
             title = e.title,
@@ -88,8 +129,9 @@ function Queue.batch(state)
             readingByDay = count(days) > 0 and days or nil,
             -- Lista vazia sai do JSON como objeto `{}` (o servidor espera array): omitida, vale o padrão `[]`.
             highlights = #hls > 0 and hls or nil,
+            deleted = #dels > 0 and dels or nil,
         }
-        sent[hash] = { highlights = sentHls, progress = e.progress, days = days }
+        sent[hash] = { highlights = sentHls, progress = e.progress, days = days, deleted = sentDels }
     end
     return { items = items }, sent
 end
@@ -103,6 +145,9 @@ function Queue.ack(state, sent)
             -- Por identidade: nota editada depois da fotografia é OUTRA tabela e continua na fila.
             for k, h in pairs(s.highlights) do
                 if e.highlights[k] == h then e.highlights[k] = nil end
+            end
+            for k, d in pairs(s.deleted or {}) do
+                if e.deleted[k] == d then e.deleted[k] = nil end
             end
             if e.progress == s.progress then e.progress = nil end
             for d, secs in pairs(s.days) do

@@ -53,6 +53,9 @@ function Arborr:init()
     self.reading = self.store:readSetting("reading") or {}
     self.books = self.store:readSetting("books") or {}
     self.synced = self.store:readSetting("synced") or {}
+    -- Chaves (`pos|texto`) dos destaques que existiam na última coleta, por livro: o que sumir
+    -- delas foi apagado no aparelho e é apagado no Arborr também.
+    self.known = self.store:readSetting("known") or {}
     self.api = Api.new{ cfg = self.cfg, save = function() self:save() end }
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
@@ -64,6 +67,7 @@ function Arborr:save()
     self.store:saveSetting("reading", self.reading)
     self.store:saveSetting("books", self.books)
     self.store:saveSetting("synced", self.synced)
+    self.store:saveSetting("known", self.known)
     self.store:flush()
 end
 
@@ -134,6 +138,24 @@ local function positionOf(a)
     return a.pageno and ("p" .. tostring(a.pageno)) or nil
 end
 
+local function cleanText(a)
+    local text = a.text or ""
+    if util.cleanupSelectedText then text = util.cleanupSelectedText(text) end
+    return text:sub(1, 5000)
+end
+
+--- Chaves de TODOS os destaques do livro agora (para descobrir os apagados).
+function Arborr:currentKeys()
+    local keys = {}
+    for _, a in ipairs(self.ui.annotation and self.ui.annotation.annotations or {}) do
+        if a.drawer then
+            local text = cleanText(a)
+            if text ~= "" then keys[Queue.key({ pos = positionOf(a), text = text })] = true end
+        end
+    end
+    return keys
+end
+
 --- Destaques novos ou editados desde a última vez que entraram na fila.
 function Arborr:newHighlights(hash)
     local since = self.synced[hash] or ""
@@ -144,10 +166,10 @@ function Arborr:newHighlights(hash)
         -- Sem `drawer` = marcador de página, não destaque.
         local stamp = a.datetime_updated or a.datetime or ""
         if a.drawer and stamp > since then
-            local text = util.cleanupSelectedText and util.cleanupSelectedText(a.text or "") or (a.text or "")
+            local text = cleanText(a)
             if text ~= "" or (a.note and a.note ~= "") then
                 out[#out + 1] = {
-                    text = text:sub(1, 5000),
+                    text = text,
                     note = a.note and a.note ~= "" and a.note:sub(1, 10000) or nil,
                     chapter = a.chapter and a.chapter:sub(1, 300) or nil,
                     page = (a.pageref or a.pageno) and tostring(a.pageref or a.pageno) or nil,
@@ -198,6 +220,9 @@ function Arborr:collect()
     self:pruneReading(hash)
     local title, author = self:bookMeta()
     local highlights, latest = self:newHighlights(hash)
+    local current = self:currentKeys()
+    local deleted = Queue.removed(self.known[hash], current)
+    self.known[hash] = current
     Queue.put(self.queue, {
         docHash = hash,
         title = title,
@@ -205,6 +230,7 @@ function Arborr:collect()
         progress = self:progress(),
         days = self.reading[hash],
         highlights = highlights,
+        deleted = deleted,
     })
     self.synced[hash] = latest
     self:save()

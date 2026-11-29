@@ -17,7 +17,8 @@ O mesmo plugin roda no Kobo, PocketBook e Android (qualquer lugar com KOReader).
 
 - **Não liga o Wi-Fi sozinho.** Em segundo plano só envia se já houver rede (ao fechar o livro,
   suspender ou reconectar). As ações do menu pedem a rede como o resto do KOReader.
-- **Não apaga nada no Arborr.** Apagar um destaque no Kindle não apaga lá (o envio só acrescenta).
+- **Não apaga no Arborr o que não foi apagado no Kindle.** Apagar um destaque no KOReader apaga
+  ele no Arborr no próximo envio; destaques que vieram do My Clippings nunca são apagados pelo plugin.
 - **Não guarda a sua senha.** O aparelho recebe um token próprio, que você revoga em
   arborr.com.br/kindle a qualquer momento.
 - **Não mexe na sua conta Amazon** nem abre livros com DRM (o KOReader não abre KFX/DRM).

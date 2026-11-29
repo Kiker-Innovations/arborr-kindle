@@ -91,6 +91,35 @@ test("livro sem destaque não manda lista vazia (o JSON viraria objeto)", functi
     eq(payload.items[1].readingByDay, nil, "readingByDay omitido")
 end)
 
+test("apagado no aparelho: removed acha as chaves que sumiram; parseKey volta pos e texto", function()
+    eq(#Queue.removed(nil, { ["p1|x"] = true }), 0, "primeira vez não apaga nada")
+    local gone = Queue.removed({ ["/b/p[1]|A"] = true, ["p2|B"] = true, ["|C"] = true }, { ["p2|B"] = true })
+    eq(#gone, 2, "dois sumiram")
+    eq(gone[1].pos, "/b/p[1]", "pos")
+    eq(gone[1].text, "A", "texto")
+    eq(gone[2].pos, nil, "pos vazia vira nil")
+    eq(gone[2].text, "C", "texto sem pos")
+end)
+
+test("fila de apagados: não manda o que nunca subiu; desfazer cancela; ack por identidade", function()
+    local s = { items = {} }
+    Queue.put(s, { docHash = "a", title = "T", highlights = { hl("x", "p1") } })
+    -- apagado antes de subir: sai dos novos e vai como apagado (o servidor ignora se não achar)
+    Queue.put(s, { docHash = "a", deleted = { { pos = "p1", text = "x" } } })
+    eq(count(s.items.a.highlights), 0, "não sobe")
+    eq(count(s.items.a.deleted), 1, "vai como apagado")
+    -- desfazer: recriado, sai dos apagados
+    Queue.put(s, { docHash = "a", highlights = { hl("x", "p1") } })
+    eq(count(s.items.a.deleted), 0, "desfeito")
+    Queue.put(s, { docHash = "a", deleted = { { pos = "p9", text = "y" } } })
+    local payload, sent = Queue.batch(s)
+    eq(#payload.items[1].deleted, 1, "lista de apagados no payload")
+    eq(payload.items[1].deleted[1].text, "y", "o apagado")
+    Queue.ack(s, sent)
+    eq(s.items.a, nil, "tudo confirmado")
+    eq(Queue.pending({ items = {} }), 0, "vazio")
+end)
+
 test("drop descarta o lote recusado; pending conta livros + destaques", function()
     local s = { items = {} }
     Queue.put(s, { docHash = "a", title = "T", highlights = { hl("x", "p1"), hl("y", "p2") } })
