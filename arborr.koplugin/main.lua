@@ -556,7 +556,8 @@ function Arborr:showNextUp()
             end
         end
         if #pairs_ == 0 then
-            return notify("Arborr: nenhuma pasta com grafo gerado ainda. Gere o grafo de uma pasta no Arborr.")
+            return notify("Arborr: nenhuma recomendação agora. Ela vem do grafo de conhecimento de cada pasta: "
+                .. "gere o grafo no Arborr ou conclua um pré-requisito.")
         end
         UIManager:show(KeyValuePage:new{ title = "O que estudar agora", kv_pairs = pairs_ })
     end)
