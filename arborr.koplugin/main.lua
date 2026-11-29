@@ -315,12 +315,13 @@ end
 
 function Arborr:onAnnotationsModified()
     if not self.doc_hash then return end
-    -- Junta rajadas (destacar várias frases seguidas) num envio só.
-    UIManager:unschedule(self.annotationsTask)
+    -- Junta rajadas (destacar várias frases seguidas) num envio só. A tarefa nasce ANTES do
+    -- `unschedule`: `unschedule(nil)` é assert no KOReader em modo debug (achado no simulador).
     self.annotationsTask = self.annotationsTask or function()
         self:collect()
         self:backgroundSync()
     end
+    UIManager:unschedule(self.annotationsTask)
     UIManager:scheduleIn(15, self.annotationsTask)
 end
 
@@ -403,9 +404,14 @@ function Arborr:pair()
                 {
                     text = "Mostrar QR",
                     callback = function()
+                        -- Sem width/height o QRMessage desenha no tamanho nativo (alguns pixels):
+                        -- ilegível para a câmera. 80% do lado menor da tela.
+                        local side = math.floor(math.min(Device.screen:getWidth(), Device.screen:getHeight()) * 0.8)
                         UIManager:show(QRMessage:new{
                             text = res.verification_uri_complete,
                             title = res.user_code,
+                            width = side,
+                            height = side,
                         })
                     end,
                 },

@@ -1,0 +1,159 @@
+--[[--
+Roteiro dos prints do tutorial (README). NÃO é distribuído: só roda no simulador
+(`tools/simulador-kindle/rodar.sh`) com `ARBORR_TOUR=1`.
+
+Executa no KOReader de verdade os mesmos passos que a pessoa faz no Kindle — abrir o menu, parear,
+abrir o livro, grifar, sincronizar, ver o tópico — e salva cada tela com `Screen:shot`, o print do
+próprio KOReader (o mesmo de "tirar print" no aparelho).
+]]
+
+if not os.getenv("ARBORR_TOUR") then
+    return { disabled = true }
+end
+
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local Screen = require("device").screen
+local logger = require("logger")
+
+local OUT = os.getenv("ARBORR_TOUR_OUT") or "/out"
+local BOOK = os.getenv("ARBORR_TOUR_BOOK") or "/books/dom-casmurro.epub"
+
+local Tour = WidgetContainer:extend{ name = "arborrtour", is_doc_only = false }
+
+local function shot(name)
+    UIManager:forceRePaint()
+    Screen:shot(OUT .. "/" .. name .. ".png")
+    logger.info("TOUR print", name)
+end
+
+local function top()
+    local stack = UIManager._window_stack
+    return stack[#stack] and stack[#stack].widget
+end
+
+local function closeTop()
+    local w = top()
+    if w then UIManager:close(w) end
+end
+
+local function writeFile(path, text)
+    local f = io.open(path, "w")
+    if f then f:write(text); f:close() end
+end
+
+--- Passos `{ atraso, função }`. Uma função que devolve `"esperar"` é repetida a cada segundo
+--- (até 120 vezes) — é como o roteiro espera o celular aprovar o pareamento.
+local function run(steps, i, tries, delay)
+    i, tries = i or 1, tries or 0
+    local step = steps[i]
+    if not step then return end
+    UIManager:scheduleIn(delay or step[1], function()
+        local ok, res = pcall(step[2])
+        if not ok then logger.err("TOUR passo", i, res) end
+        if ok and res == "esperar" and tries < 120 then
+            return run(steps, i, tries + 1, 1)
+        end
+        run(steps, i + 1)
+    end)
+end
+
+function Tour:init()
+    if self.ui.document or _G.ARBORR_TOUR_STARTED then return end
+    _G.ARBORR_TOUR_STARTED = true
+    run(self:librarySteps())
+end
+
+function Tour:onReaderReady()
+    if _G.ARBORR_TOUR_READER then return end
+    _G.ARBORR_TOUR_READER = true
+    run(self:readerSteps())
+end
+
+function Tour:librarySteps()
+    local arborr = self.ui.arborr
+    local tm
+    return {
+        { 4, function()
+            -- Aviso de primeira execução ("banco de dados de informações do livro") sai antes.
+            if top() ~= self.ui then closeTop() end
+        end },
+        { 1, function() shot("01-biblioteca") end },
+        { 1, function() self.ui.menu:onShowMenu(3) end },
+        { 1.5, function()
+            tm = self.ui.menu.menu_container[1]
+            for i, item in ipairs(tm.item_table) do
+                if item.text == "Arborr" then
+                    tm:updateItems(math.ceil(i / tm.perpage))
+                    tm.arborr_item = item
+                end
+            end
+            shot("02-menu-ferramentas")
+        end },
+        { 1, function() tm:onMenuSelect(tm.arborr_item) end },
+        { 1.5, function() shot("03-menu-arborr") end },
+        { 1, function()
+            self.ui.menu:onCloseFileManagerMenu()
+            -- O código vai para um arquivo: é por ele que o "celular" do simulador aprova.
+            local start = arborr.api.startPairing
+            arborr.api.startPairing = function(api, name)
+                local res, err = start(api, name)
+                if res then writeFile(OUT .. "/code.txt", res.user_code) end
+                return res, err
+            end
+            arborr:pair()
+        end },
+        { 3, function() shot("04-parear-codigo") end },
+        { 1, function() arborr.pairDialog.buttons[1][1].callback() end },
+        { 2, function() shot("05-parear-qr") end },
+        { 1, function() closeTop() end },
+        { 1, function()
+            if not arborr.api:isPaired() then return "esperar" end
+            shot("06-pareado")
+        end },
+        { 4, function()
+            closeTop()
+            require("apps/reader/readerui"):showReader(BOOK)
+        end },
+    }
+end
+
+function Tour:readerSteps()
+    local arborr = self.ui.arborr
+    return {
+        { 3, function() shot("07-livro-aberto") end },
+        { 1, function()
+            -- Grifo como o do dedo: seleção por posição na tela + nota, salva pelo próprio KOReader.
+            local h = self.ui.highlight
+            local sel = self.ui.document:getTextFromPositions({ x = 110, y = 520 }, { x = 960, y = 640 })
+            if sel then
+                sel.note = "Bento escreve para recuperar a juventude: anotar no tópico do narrador."
+                sel.datetime = os.date("%Y-%m-%d %H:%M:%S")
+                h.selected_text = sel
+                h:saveHighlight()
+                h:clear()
+                UIManager:setDirty(self.ui, "full")
+            else
+                logger.err("TOUR sem seleção")
+            end
+        end },
+        { 2, function() shot("08-destaque") end },
+        { 1, function() arborr:syncNow() end },
+        { 0.5, function() shot("09-sincronizado") end },
+        { 3, function() closeTop(); arborr:showTopic() end },
+        { 2, function() shot("10-topico-sugestao") end },
+        { 1, function() arborr.topicDialog.buttons[1][1].callback() end },
+        { 2, function() shot("11-topico-vinculado") end },
+        { 1, function() closeTop(); arborr:showNextUp() end },
+        { 2, function() shot("12-estudar-agora") end },
+        { 1, function() closeTop(); arborr:showTrails() end },
+        { 2, function() shot("13-baixar-trilha") end },
+        { 1, function()
+            closeTop()
+            writeFile(OUT .. "/done", "ok")
+            UIManager:quit()
+        end },
+    }
+end
+
+return Tour
