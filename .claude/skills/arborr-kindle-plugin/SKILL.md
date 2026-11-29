@@ -111,7 +111,9 @@ checklist; a mensagem de recusa dele aparece como veio.
   `aprovar.py --preparar` zera livros/aparelhos da conta e desmarca o recurso do livro antes de cada
   rodada (senão o fim de livro e a sugestão de tópico não aparecem). O roteiro tem 3 fases:
   biblioteca (01–06, 17), leitor (07–13, 18, 21, 22) e EPUB da trilha (19, 20, 23, liga com
-  `ARBORR_TOUR_TRAIL`); web 14–16 e 24–29. Print novo = passo no roteiro + seção no README.
+  `ARBORR_TOUR_TRAIL`); web 14–16 e 24–29. REGRA (CLAUDE.md §4): toda funcionalidade tem passo no
+  roteiro + print + seção em `docs/funcionalidades.md`; o `README.md` raiz só tem instalar/parear/
+  configurar com prints e linka `docs/funcionalidades.md`.
   Achou dois bugs que teste puro não pega: QR minúsculo e `unschedule(nil)`.
 - Emulador com tela: KOReader do macOS/Linux, `make install-mac` (põe o repo em
   `extra_plugin_paths`), menu Arborr › Servidor → `http://localhost:3001`. Sem hot reload.
