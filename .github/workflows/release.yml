@@ -1,0 +1,37 @@
+name: Release
+
+# Tag `vX.Y.Z` (anotada, no merge commit de `main`) → zip do `arborr.koplugin/` anexado à
+# GitHub Release. O link "baixar plugin" do Arborr aponta para `releases/latest`.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Zip do plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+
+      - name: Versão do código = versão da tag
+        run: |
+          code="v$(sed -n 's/^Api.VERSION = "\(.*\)"/\1/p' arborr.koplugin/arborr_api.lua)"
+          [ "$code" = "$GITHUB_REF_NAME" ] || { echo "Api.VERSION ($code) ≠ tag ($GITHUB_REF_NAME)"; exit 1; }
+
+      - name: Zip
+        run: make zip
+
+      # Release já criada à mão (gitflow: `gh release create --verify-tag`): só anexa o zip.
+      - name: Anexar à release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "Plugin $GITHUB_REF_NAME"
+          gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
