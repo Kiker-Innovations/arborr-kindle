@@ -26,7 +26,9 @@ when_to_use: >-
    token de aparelho chegar a `DEVICE_ROUTES` — rota nova que o plugin precise entra lá também.
 3. **Lista vazia não vai no JSON.** O rapidjson codifica `{}` vazio como OBJETO; o Zod espera
    array e recusa o lote. A fila omite `highlights`/`readingByDay` vazios (vale o default do Zod).
-   `null` do JSON chega como `rapidjson.null`, não `nil`: use `api:isnull(v)`.
+   `null` do JSON chega como `rapidjson.null`, não `nil`: use `api:isnull(v)`. E **nunca persista uma
+   view crua**: o `LuaSettings` grava o `null` como `["link"] = ,` (Lua inválido) e o `arborr.lua`
+   não abre mais — passe por `api:plain(v)` antes de guardar (achado rodando o KOReader de verdade).
 4. **Módulos `arborr_*`.** `package.loaded` é global no KOReader; `require("api")` colidiria com
    outro plugin. Todo `require` no topo do arquivo (o loader só põe a pasta no `package.path`
    enquanto carrega o `main.lua`).

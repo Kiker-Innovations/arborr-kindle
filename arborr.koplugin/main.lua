@@ -225,7 +225,7 @@ function Arborr:drain()
         if data then
             Queue.ack(self.queue, sent)
             for _, b in ipairs(data.books or {}) do
-                if not self.api:isnull(b.docHash) then self.books[b.docHash] = b end
+                if not self.api:isnull(b.docHash) then self.books[b.docHash] = self.api:plain(b) end
             end
         elseif code and code >= 400 and code < 500 and code ~= 401 and code ~= 429 then
             logger.warn("Arborr: lote recusado e descartado:", code, err)
@@ -503,9 +503,9 @@ function Arborr:showSuggestions(b, list)
                 local view, err
                 busy("Arborr: vinculando…", function() view, err = self.api:linkBook(b.id, s.roadmapId, s.resourceId) end)
                 if not view then return notify("Arborr: " .. tostring(err)) end
-                self.books[self.doc_hash] = view
+                self.books[self.doc_hash] = self.api:plain(view)
                 self:save()
-                self:showLinked(view)
+                self:showLinked(self.books[self.doc_hash])
             end,
         } }
     end

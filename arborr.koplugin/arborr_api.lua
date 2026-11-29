@@ -75,6 +75,17 @@ function Api:isnull(v)
     return v == nil or v == self.json.null
 end
 
+--- Cópia sem `json.null`: o `LuaSettings` serializa o `null` do rapidjson como `["k"] = ,`
+--- (Lua inválido) e o arquivo de configuração do plugin não abriria mais. Toda view do servidor
+--- que vai para o disco passa por aqui.
+function Api:plain(v)
+    if v == self.json.null then return nil end
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, x in pairs(v) do out[k] = self:plain(x) end
+    return out
+end
+
 function Api:baseUrl()
     return ((self.cfg.base_url ~= nil and self.cfg.base_url ~= "") and self.cfg.base_url
         or Api.DEFAULT_BASE_URL):gsub("/+$", "")
