@@ -16,9 +16,12 @@ Este repo é **um de cinco**. As regras gerais (REGRAS 1–4, mapa de documenta�
    automático). Só ação do menu usa `runWhenOnline`.
 3. **Nada de segredo no repo.** É público. Só a URL pública da API.
 4. **Documentação é parte da entrega**: `README.md` (para quem usa) + skill `arborr-kindle-plugin`.
-5. **Commit sem `Co-Authored-By`** nem menção a IA. Gitflow: skill `arborr-gitflow` (contexts) —
-   feature de `develop`, PR para `develop`; release = PR `develop`→`main` + tag `vX.Y.Z` (a tag
-   tem de bater com `Api.VERSION`; o `release.yml` anexa o zip).
+5. **Commit sem `Co-Authored-By`** nem menção a IA.
+6. **Só duas branches: `develop` e `main`.** Sem `feat/*`, `fix/*` nem `hotfix/*` neste repo: o
+   trabalho é commitado direto em `develop` (CI roda no push e no PR); release = PR `develop`→`main`
+   + tag anotada `vX.Y.Z` + GitHub Release. A tag tem de bater com `Api.VERSION` (o `release.yml`
+   confere e anexa o zip) — e é essa release que o "Atualizar" do Kindle instala, então todo merge em
+   `main` é uma entrega para os aparelhos. Detalhe: skill `arborr-gitflow` (contexts).
 
 ## Skills (`.claude/skills/`)
 

@@ -48,6 +48,7 @@ when_to_use: >-
 | `arborr.koplugin/main.lua` | `WidgetContainer`: menu (`sorting_hint = "tools"`), eventos, diálogos | só a sintaxe |
 | `arborr.koplugin/arborr_api.lua` | HTTP (`socket.http` + `ltn12` + `socketutil`), JSON, troca de token, pareamento | sim (`request`/`json` injetáveis) |
 | `arborr.koplugin/arborr_queue.lua` | fila offline pura: `put`, `batch`, `ack`, `drop`, `pending` | sim |
+| `arborr.koplugin/arborr_update.lua` | atualização sem cabo: `newer`, `fromRelease`, `install` (troca atômica com rollback) | sim (`deps` injetadas) |
 
 Estado em `DataStorage:getSettingsDir()/arborr.lua` (`LuaSettings`): `cfg` (servidor, tokens),
 `queue`, `reading` (segundos por livro por dia, 30 dias), `books` (última view do servidor por
@@ -111,10 +112,24 @@ checklist; a mensagem de recusa dele aparece como veio.
 - Emulador com tela: KOReader do macOS/Linux, `make install-mac` (põe o repo em
   `extra_plugin_paths`), menu Arborr › Servidor → `http://localhost:3001`. Sem hot reload.
 
+## Atualização sem cabo
+
+- `Update.LATEST_URL` = API de `releases/latest` deste repo (sem token; 60 req/h por IP). Checagem em
+  segundo plano no máximo a cada 24 h (`cfg.update.checked_at`), só com rede já ligada (abrir livro,
+  reconectar); avisa uma vez por versão (`cfg.update.notified`).
+- Menu: "Atualizar Arborr (atual → nova)" com as notas da release, ou "Procurar atualização".
+- Instala: baixa o asset `arborr.koplugin-X.Y.Z.zip` (o `socket.http` do KOReader segue o
+  redirecionamento HTTPS do GitHub), extrai com `ffi/archiver` em `<plugin>.new`, confere `_meta.lua`
+  e `main.lua`, recusa caminho com `..`, renomeia `<plugin>` → `.old`, `.new` → `<plugin>`, apaga
+  `.old`; falha = volta a `.old`. `self.path` é a pasta do plugin. Depois, `askForRestart`.
+- **Consequência para release**: todo `main` + tag vira atualização oferecida a todo Kindle. Nunca
+  publique release com `_meta.lua`/`main.lua` fora de `arborr.koplugin/` no zip (o `make zip` garante).
+- Testado contra o GitHub real com as libs do KOReader (consulta, redirect, Archiver, troca).
+
 ## Release
 
-1. Suba `Api.VERSION` em `arborr_api.lua` (semver).
-2. Gitflow normal (PR `develop` → `main`), tag anotada `vX.Y.Z` no merge commit,
-   `gh release create vX.Y.Z --verify-tag`.
+1. Suba `Api.VERSION` em `arborr_api.lua` (semver) — é por ela que o aparelho decide se atualiza.
+2. **Só `develop` e `main`**: commit direto em `develop`, PR `develop` → `main`, tag anotada `vX.Y.Z`
+   no merge commit, `gh release create vX.Y.Z --verify-tag`.
 3. O `release.yml` confere tag == `Api.VERSION` e anexa `arborr.koplugin-X.Y.Z.zip`. O link
    "plugin do Arborr" da tela Kindle aponta para `releases/latest`.

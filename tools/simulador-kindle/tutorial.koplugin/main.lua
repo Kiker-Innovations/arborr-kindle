@@ -32,9 +32,10 @@ local function top()
     return stack[#stack] and stack[#stack].widget
 end
 
+--- Fecha o diálogo do topo — nunca a biblioteca/leitor (um aviso com tempo pode já ter sumido).
 local function closeTop()
     local w = top()
-    if w then UIManager:close(w) end
+    if w and not w.menu and not w.file_chooser and not w.document then UIManager:close(w) end
 end
 
 local function writeFile(path, text)
@@ -112,6 +113,12 @@ function Tour:librarySteps()
             shot("06-pareado")
         end },
         { 4, function()
+            closeTop()
+            -- Consulta de verdade a última release no GitHub (o simulador tem internet).
+            arborr:updateMenuAction()
+        end },
+        { 3, function() shot("17-atualizacao") end },
+        { 1, function()
             closeTop()
             require("apps/reader/readerui"):showReader(BOOK)
         end },

@@ -33,6 +33,7 @@ local T = require("ffi/util").template
 -- colidiria com o módulo de outro plugin.
 local Api = require("arborr_api")
 local Queue = require("arborr_queue")
+local Update = require("arborr_update")
 
 --- Intervalo entre duas viradas de página acima disto não é leitura (o aparelho ficou parado).
 local IDLE_SECONDS = 300
@@ -306,6 +307,7 @@ function Arborr:onReaderReady()
             self:collect()
             self:backgroundSync()
         end
+        self:backgroundUpdateCheck()
     end)
 end
 
@@ -348,7 +350,10 @@ function Arborr:onCloseDocument()
 end
 
 function Arborr:onNetworkConnected()
-    UIManager:scheduleIn(2, function() self:backgroundSync() end)
+    UIManager:scheduleIn(2, function()
+        self:backgroundSync()
+        self:backgroundUpdateCheck()
+    end)
 end
 
 function Arborr:onEndOfBook()
@@ -666,6 +671,89 @@ function Arborr:editServer()
 end
 
 -- ---------------------------------------------------------------------------
+-- Atualização do plugin (sem cabo)
+-- ---------------------------------------------------------------------------
+
+--- Consulta a última release. `latest` fica em `cfg.update` (persistido) quando é mais nova.
+function Arborr:checkUpdate()
+    local rel, err = self.api:getUrl(Update.LATEST_URL)
+    self.cfg.update = self.cfg.update or {}
+    self.cfg.update.checked_at = os.time()
+    if not rel then
+        self:save()
+        return nil, err
+    end
+    local found = Update.fromRelease(self.api:plain(rel))
+    self.cfg.update.latest = (found and Update.newer(found.version, Api.VERSION)) and found or nil
+    self:save()
+    return self.cfg.update.latest
+end
+
+--- Uma vez por dia, só com rede já ligada. Avisa uma vez por versão nova.
+function Arborr:backgroundUpdateCheck()
+    local last = self.cfg.update and self.cfg.update.checked_at or 0
+    if os.time() - last < Update.CHECK_EVERY or not NetworkMgr:isOnline() then return end
+    local latest = self:checkUpdate()
+    if latest and self.cfg.update.notified ~= latest.version then
+        self.cfg.update.notified = latest.version
+        self:save()
+        notify(T("Arborr: versão %1 disponível.\nFerramentas › Arborr › Atualizar.", latest.version), 6)
+    end
+end
+
+function Arborr:installUpdate(latest)
+    NetworkMgr:runWhenOnline(function()
+        local zip = DataStorage:getDataDir() .. "/cache/arborr-update.zip"
+        util.makePath(DataStorage:getDataDir() .. "/cache")
+        local count, err
+        busy(T("Arborr: baixando a versão %1…", latest.version), function()
+            local ok, derr = self.api:getUrl(latest.url, zip)
+            if not ok then
+                err = derr
+                return
+            end
+            count, err = Update.install(zip, self.path, {
+                open = function(path)
+                    local reader = require("ffi/archiver").Reader:new()
+                    if reader:open(path) then return reader end
+                    return nil, reader.err
+                end,
+                makePath = util.makePath,
+                purgeDir = function(dir)
+                    if util.pathExists(dir) then require("ffi/util").purgeDir(dir) end
+                end,
+            })
+        end)
+        os.remove(zip)
+        if not count then return notify("Arborr: a atualização falhou, nada mudou.\n" .. tostring(err)) end
+        self.cfg.update.latest = nil
+        self:save()
+        UIManager:askForRestart(T("Arborr atualizado para a versão %1. Reinicie o KOReader para usar a versão nova.",
+            latest.version))
+    end)
+end
+
+--- Menu: com versão nova conhecida, confirma e instala; sem, procura agora.
+function Arborr:updateMenuAction()
+    local latest = self.cfg.update and self.cfg.update.latest
+    if latest then
+        local notes = latest.notes ~= "" and ("\n\n" .. latest.notes:sub(1, 600)) or ""
+        return UIManager:show(ConfirmBox:new{
+            text = T("Atualizar o Arborr da versão %1 para a %2?%3", Api.VERSION, latest.version, notes),
+            ok_text = "Atualizar",
+            ok_callback = function() self:installUpdate(latest) end,
+        })
+    end
+    NetworkMgr:runWhenOnline(function()
+        local found, err
+        busy("Arborr: procurando atualização…", function() found, err = self:checkUpdate() end)
+        if found then return self:updateMenuAction() end
+        notify(err and ("Arborr: " .. tostring(err))
+            or T("Arborr: você já tem a versão mais nova (%1).", Api.VERSION), 4)
+    end)
+end
+
+-- ---------------------------------------------------------------------------
 -- Menu
 -- ---------------------------------------------------------------------------
 
@@ -708,6 +796,15 @@ function Arborr:addToMainMenu(menu_items)
                 end,
                 enabled_func = function() return self.api:isPaired() end,
                 callback = function() self:syncNow() end,
+            }
+            items[#items + 1] = {
+                text_func = function()
+                    local latest = self.cfg.update and self.cfg.update.latest
+                    return latest and T("Atualizar Arborr (%1 → %2)", Api.VERSION, latest.version)
+                        or T("Procurar atualização (versão %1)", Api.VERSION)
+                end,
+                keep_menu_open = false,
+                callback = function() self:updateMenuAction() end,
             }
             items[#items + 1] = {
                 text = "Servidor",

@@ -16,7 +16,7 @@ no Arborr, o token é apagado.
 local Api = {}
 Api.__index = Api
 
-Api.VERSION = "0.1.1"
+Api.VERSION = "0.2.0"
 Api.DEFAULT_BASE_URL = "https://api.arborr.com.br"
 
 --- Timeouts (s, por bloco / total). Curtos: tudo aqui roda na thread da interface.
@@ -186,6 +186,24 @@ function Api:call(method, path, body, opts)
         end
     end
     return nil, "aparelho desconectado no Arborr; pareie de novo", 401
+end
+
+--- GET numa URL absoluta fora do Arborr (GitHub, para a atualização), sem token. Com `file`,
+--- grava o corpo nele (segue os redirecionamentos do GitHub) e devolve `true`.
+function Api:getUrl(url, file)
+    local code, text = self.request{
+        url = url,
+        method = "GET",
+        headers = { ["User-Agent"] = self.user_agent, ["Accept"] = "application/vnd.github+json" },
+        file = file,
+        timeout = file and Api.FILE_TIMEOUT or Api.TIMEOUT,
+    }
+    if not code then return nil, "sem conexão com o GitHub (" .. tostring(text) .. ")" end
+    if code ~= 200 then return nil, "o GitHub respondeu " .. tostring(code) end
+    if file then return true end
+    local ok, data = pcall(self.json.decode, text or "")
+    if ok and data then return data end
+    return nil, "resposta inválida do GitHub"
 end
 
 -- ---------------------------------------------------------------------------

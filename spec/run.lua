@@ -6,6 +6,7 @@
 package.path = "arborr.koplugin/?.lua;" .. package.path
 local Queue = require("arborr_queue")
 local Api = require("arborr_api")
+local Update = require("arborr_update")
 
 local passed, failed = 0, 0
 local function test(name, fn)
@@ -263,9 +264,88 @@ test("plain tira o null do JSON em qualquer nível (senão o LuaSettings grava L
     eq(api:plain(NULL), nil, "raiz")
 end)
 
+-- ---------------------------------------------------------------------------
+-- Atualização sem cabo
+-- ---------------------------------------------------------------------------
+
+test("newer compara semver com ou sem v; versão ilegível nunca é nova", function()
+    eq(Update.newer("v0.1.2", "0.1.1"), true, "patch")
+    eq(Update.newer("0.2.0", "0.1.9"), true, "minor")
+    eq(Update.newer("0.1.10", "0.1.9"), true, "número, não texto")
+    eq(Update.newer("0.1.1", "0.1.1"), false, "igual")
+    eq(Update.newer("0.1.0", "0.1.1"), false, "mais velha")
+    eq(Update.newer("lixo", "0.1.1"), false, "ilegível")
+end)
+
+test("fromRelease acha o zip do plugin; ignora rascunho, pré-release e release sem zip", function()
+    local rel = { tag_name = "v0.1.2", body = "notas", assets = {
+        { name = "outra-coisa.zip", browser_download_url = "x" },
+        { name = "arborr.koplugin-0.1.2.zip", browser_download_url = "https://github.com/z.zip" } } }
+    local u = Update.fromRelease(rel)
+    eq(u.version, "0.1.2", "versão sem v")
+    eq(u.url, "https://github.com/z.zip", "url do zip")
+    eq(Update.fromRelease({ tag_name = "v1.0.0", prerelease = true, assets = rel.assets }), nil, "pré")
+    eq(Update.fromRelease({ tag_name = "v1.0.0", assets = {} }), nil, "sem zip")
+end)
+
+--- "Zip" falso: entradas + conteúdo; extrai escrevendo arquivos de verdade num diretório temporário.
+local function fakeZip(files)
+    return {
+        iterate = function()
+            local i, list = 0, {}
+            for path in pairs(files) do list[#list + 1] = path end
+            table.sort(list)
+            return function()
+                i = i + 1
+                return list[i] and { path = list[i], mode = "file" } or nil
+            end
+        end,
+        extractToPath = function(_, path, dest)
+            local f = io.open(dest, "w")
+            if not f then return false end
+            f:write(files[path]); f:close()
+            return true
+        end,
+        close = function() end,
+    }
+end
+local fs = {
+    makePath = function(d) os.execute("mkdir -p '" .. d .. "'") end,
+    purgeDir = function(d) os.execute("rm -rf '" .. d .. "'") end,
+}
+local function readFile(p) local f = io.open(p); if not f then return nil end local t = f:read("*a"); f:close(); return t end
+
+test("install troca a pasta do plugin; zip quebrado ou malicioso não mexe na atual", function()
+    local dir = os.tmpname(); os.remove(dir); fs.makePath(dir)
+    local plugin = dir .. "/arborr.koplugin"
+    fs.makePath(plugin)
+    local f = io.open(plugin .. "/main.lua", "w"); f:write("velho"); f:close()
+
+    local deps = { makePath = fs.makePath, purgeDir = fs.purgeDir }
+    deps.open = function() return fakeZip({ ["arborr.koplugin/main.lua"] = "novo",
+        ["arborr.koplugin/_meta.lua"] = "meta", ["arborr.koplugin/arborr_api.lua"] = "api", ["README.md"] = "fora" }) end
+    eq(Update.install("z", plugin, deps), 3, "3 arquivos do plugin")
+    eq(readFile(plugin .. "/main.lua"), "novo", "versão nova no lugar")
+    eq(readFile(plugin .. ".old/main.lua"), nil, "backup apagado")
+
+    deps.open = function() return fakeZip({ ["arborr.koplugin/main.lua"] = "sem meta" }) end
+    local n, err = Update.install("z", plugin, deps)
+    eq(n, nil, "recusa zip sem _meta.lua"); assert(err:find("_meta"), "motivo")
+    eq(readFile(plugin .. "/main.lua"), "novo", "atual intacta")
+
+    deps.open = function() return fakeZip({ ["arborr.koplugin/../../fora.lua"] = "x",
+        ["arborr.koplugin/_meta.lua"] = "m", ["arborr.koplugin/main.lua"] = "m" }) end
+    n = Update.install("z", plugin, deps)
+    eq(n, nil, "recusa caminho com ..")
+    eq(readFile(dir .. "/fora.lua"), nil, "nada escrito fora")
+    eq(readFile(plugin .. "/main.lua"), "novo", "atual intacta")
+    fs.purgeDir(dir)
+end)
+
 test("main.lua e _meta.lua compilam (LuaJIT / Lua 5.1)", function()
     assert(loadfile("arborr.koplugin/main.lua"))
     assert(loadfile("arborr.koplugin/_meta.lua"))
+    assert(loadfile("arborr.koplugin/arborr_update.lua"))
 end)
 
 print(string.format("\n%d ok, %d falha(s)", passed, failed))
