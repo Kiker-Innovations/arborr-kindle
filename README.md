@@ -140,16 +140,37 @@ Daí em diante o grifo, a nota, o progresso e o tempo de leitura aparecem no tó
 
 <img src="docs/prints/16-web-do-kindle.png" alt="Seção Do Kindle no tópico, no Arborr" width="760">
 
-No fim do livro, o Kindle pergunta se pode **concluir o tópico** (marca o livro no checklist dele,
-respeitando a ordem do checklist e os pré-requisitos da trilha).
+### Concluir o tópico no fim do livro
+
+Chegou na última página: o KOReader mostra o diálogo de fim de livro e o Arborr pergunta por cima
+se pode **concluir o tópico** — marca o livro no checklist do tópico, respeitando a ordem do
+checklist e os pré-requisitos da trilha. Também dá para concluir a qualquer hora em
+Arborr › Tópico deste livro › **Concluir tópico**.
+
+| Fim do livro | Tópico concluído |
+|---|---|
+| <img src="docs/prints/21-fim-do-livro.png" alt="Pergunta: concluir o tópico?" width="300"> | <img src="docs/prints/22-topico-concluido.png" alt="Aviso de tópico concluído" width="300"> |
 
 ### O que estudar agora e baixar a trilha
 
-| O que estudar agora | Baixar trilha (EPUB) |
-|---|---|
-| <img src="docs/prints/12-estudar-agora.png" alt="Recomendações por pasta" width="300"> | <img src="docs/prints/13-baixar-trilha.png" alt="Lista de trilhas para baixar em EPUB" width="300"> |
+Arborr › **O que estudar agora** lista, por pasta, os próximos tópicos já destravados.
+Arborr › **Baixar trilha** baixa qualquer trilha sua como livro EPUB para a pasta `Arborr/` do
+Kindle.
 
-A trilha baixada vai para a pasta `Arborr/` do Kindle: um livro com um capítulo por tópico.
+| O que estudar agora | Baixar trilha (EPUB) | Trilha baixada |
+|---|---|---|
+| <img src="docs/prints/12-estudar-agora.png" alt="Recomendações por pasta" width="260"> | <img src="docs/prints/13-baixar-trilha.png" alt="Lista de trilhas para baixar em EPUB" width="260"> | <img src="docs/prints/18-trilha-baixada.png" alt="Aviso: trilha salva na pasta Arborr" width="260"> |
+
+### Ler os markdowns da trilha no Kindle
+
+O EPUB da trilha é o conteúdo dos tópicos do Arborr (o markdown de cada um: títulos, listas,
+citações) num livro com **um capítulo por tópico**, na ordem dos pré-requisitos. Abre como
+qualquer livro: sumário, grifo, dicionário. Baixou de novo depois de editar no Arborr, vem a
+versão atual.
+
+| Capítulo de um tópico | Sumário = tópicos da trilha |
+|---|---|
+| <img src="docs/prints/19-trilha-epub.png" alt="Capítulo do tópico aberto no KOReader" width="300"> | <img src="docs/prints/20-sumario.png" alt="Sumário do EPUB com um capítulo por tópico" width="300"> |
 
 ### Atualizar o plugin sem cabo
 
@@ -171,13 +192,46 @@ falhar no meio, a versão atual continua. Configurações, pareamento e fila nã
 - Apagar um grifo no Kindle apaga ele no Arborr no próximo envio.
 - **Servidor** só existe para testar com um Arborr local.
 
-### Sem instalar o plugin
+## No Arborr (web)
 
-- **Só o progresso:** o "Progress sync" nativo do KOReader funciona com o Arborr. Gere uma
-  credencial em arborr.com.br/kindle e use o servidor personalizado `https://api.arborr.com.br/kosync`.
-  Recomendado: sincronizar só ao abrir e fechar o livro.
-- **Kindle sem desbloqueio:** em arborr.com.br/kindle dá para importar o `My Clippings.txt` (os
-  destaques que o próprio Kindle grava) e mandar uma trilha para o Kindle por e-mail (Send to Kindle).
+### Tela Kindle
+
+Em arborr.com.br/kindle ficam os aparelhos pareados (remover revoga o acesso), os livros com
+percentual lido, tempo e destaques, e o tópico de cada livro. **Vincular** / **Trocar tópico** liga
+um livro a um tópico pelo computador — sugere os parecidos ou deixa escolher trilha e tópico.
+
+| Tela Kindle | Vincular a um tópico |
+|---|---|
+| <img src="docs/prints/24-web-kindle.png" alt="Tela Kindle e KOReader no Arborr" width="460"> | <img src="docs/prints/27-web-vincular.png" alt="Diálogo Vincular a um tópico" width="380"> |
+
+## Sem instalar o plugin
+
+### Só o progresso (Progress sync do KOReader)
+
+O "Progress sync" nativo do KOReader funciona com o Arborr. Em arborr.com.br/kindle ›
+**Gerar credencial**, anote usuário e senha (aparecem uma vez só) e, no KOReader, em
+Ferramentas › Progress sync, use o servidor personalizado `https://api.arborr.com.br/kosync`.
+Recomendado: sincronizar só ao abrir e fechar o livro. Destaques não vão por esse caminho.
+
+| Credencial no Arborr | Progress sync no KOReader |
+|---|---|
+| <img src="docs/prints/25-web-progress-sync.png" alt="Credencial do Progress sync" width="380"> | <img src="docs/prints/23-progress-sync.png" alt="Menu Progress sync do KOReader" width="300"> |
+
+### Kindle sem desbloqueio
+
+- **Destaques pelo `My Clippings.txt`:** ligue o Kindle no computador por USB, pegue
+  `documents/My Clippings.txt` e importe em arborr.com.br/kindle. O Arborr mostra quantos destaques
+  e livros achou antes de importar; reimportar o mesmo arquivo não duplica.
+- **Trilha por e-mail (Send to Kindle):** salve o e-mail @kindle.com e aprove o remetente
+  `noreply@arborr.com.br` na Amazon (Conteúdo e dispositivos › Preferências › Documentos pessoais).
+  Depois, no menu `⋮` de uma trilha: **Enviar ao Kindle** (até 5 por dia) — ou **Baixar EPUB** e
+  copie por USB.
+
+<img src="docs/prints/26-web-my-clippings.png" alt="Importar My Clippings.txt com prévia" width="760">
+
+| Menu da trilha | Enviar ao Kindle |
+|---|---|
+| <img src="docs/prints/28-web-menu-trilha.png" alt="Menu da trilha com Baixar EPUB e Enviar ao Kindle" width="460"> | <img src="docs/prints/29-web-enviar-kindle.png" alt="Diálogo Enviar ao Kindle" width="380"> |
 
 ## Limites conhecidos
 

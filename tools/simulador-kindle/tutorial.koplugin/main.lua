@@ -11,6 +11,7 @@ if not os.getenv("ARBORR_TOUR") then
     return { disabled = true }
 end
 
+local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local Screen = require("device").screen
@@ -66,9 +67,27 @@ function Tour:init()
 end
 
 function Tour:onReaderReady()
+    if _G.ARBORR_TOUR_TRAIL then
+        _G.ARBORR_TOUR_TRAIL = nil
+        return run(self:trailSteps())
+    end
     if _G.ARBORR_TOUR_READER then return end
     _G.ARBORR_TOUR_READER = true
     run(self:readerSteps())
+end
+
+--- Abre o menu do leitor na aba Ferramentas e entra no item `text` (submenu).
+function Tour:openToolsItem(text)
+    self.ui.menu:onShowMenu(4)
+    local tm = self.ui.menu.menu_container[1]
+    for i, item in ipairs(tm.item_table) do
+        if item.text == text or (item.text_func and item.text_func() == text) then
+            tm:updateItems(math.ceil(i / tm.perpage))
+            tm:onMenuSelect(item)
+            return true
+        end
+    end
+    logger.err("TOUR item não achado", text)
 end
 
 function Tour:librarySteps()
@@ -151,12 +170,58 @@ function Tour:readerSteps()
         { 2, function() shot("10-topico-sugestao") end },
         { 1, function() arborr.topicDialog.buttons[1][1].callback() end },
         { 2, function() shot("11-topico-vinculado") end },
-        { 1, function() closeTop(); arborr:showNextUp() end },
+        { 1, function() closeTop() end },
+        -- Fim do livro: o KOReader mostra o diálogo dele, o plugin pergunta por cima se conclui o tópico.
+        { 1, function() self.ui:handleEvent(Event:new("EndOfBook")) end },
+        { 2.5, function() shot("21-fim-do-livro") end },
+        { 0.5, function()
+            local box = top()
+            if box and box.ok_callback then
+                UIManager:close(box)
+                box.ok_callback()
+            end
+        end },
+        { 1, function() shot("22-topico-concluido") end },
+        { 3, function()
+            while top() and top() ~= self.ui do UIManager:close(top()) end
+            arborr:showNextUp()
+        end },
         { 2, function() shot("12-estudar-agora") end },
         { 1, function() closeTop(); arborr:showTrails() end },
         { 2, function() shot("13-baixar-trilha") end },
         { 1, function()
+            local menu = top()
+            for _, item in ipairs(menu.item_table) do
+                if item.text:find("^Literatura") then
+                    UIManager:close(menu)
+                    item.callback()
+                    break
+                end
+            end
+        end },
+        { 0.5, function() shot("18-trilha-baixada") end },
+        { 3, function()
             closeTop()
+            _G.ARBORR_TOUR_TRAIL = true
+            local home = G_reader_settings:readSetting("home_dir")
+            require("apps/reader/readerui"):showReader(home .. "/Arborr/literatura-brasileira-o-realismo.epub")
+        end },
+    }
+end
+
+--- O EPUB da trilha aberto no Kindle: os markdowns dos tópicos, um por capítulo.
+function Tour:trailSteps()
+    local _ = require("gettext")
+    return {
+        { 3, function() self.ui:handleEvent(Event:new("GotoPage", 3)) end },
+        { 2, function() shot("19-trilha-epub") end },
+        { 1, function() self.ui:handleEvent(Event:new("ShowToc")) end },
+        { 2, function() shot("20-sumario") end },
+        { 1, function() closeTop() end },
+        { 1, function() self:openToolsItem(_("Progress sync")) end },
+        { 2, function() shot("23-progress-sync") end },
+        { 1, function()
+            self.ui.menu:onCloseReaderMenu()
             writeFile(OUT .. "/done", "ok")
             UIManager:quit()
         end },

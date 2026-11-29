@@ -108,6 +108,10 @@ checklist; a mensagem de recusa dele aparece como veio.
   do celular; `prints-web.mjs` (Playwright) tira os do Arborr web. Rodar com o Arborr local e conta
   de teste. Cuidado: cada rodada pede 1 código e o limite é 10/15 min por IP. O livro de exemplo
   (`livro.py`, Dom Casmurro, domínio público) sai byte a byte igual — mesmo `docHash` toda vez.
+  `aprovar.py --preparar` zera livros/aparelhos da conta e desmarca o recurso do livro antes de cada
+  rodada (senão o fim de livro e a sugestão de tópico não aparecem). O roteiro tem 3 fases:
+  biblioteca (01–06, 17), leitor (07–13, 18, 21, 22) e EPUB da trilha (19, 20, 23, liga com
+  `ARBORR_TOUR_TRAIL`); web 14–16 e 24–29. Print novo = passo no roteiro + seção no README.
   Achou dois bugs que teste puro não pega: QR minúsculo e `unschedule(nil)`.
 - Emulador com tela: KOReader do macOS/Linux, `make install-mac` (põe o repo em
   `extra_plugin_paths`), menu Arborr › Servidor → `http://localhost:3001`. Sem hot reload.

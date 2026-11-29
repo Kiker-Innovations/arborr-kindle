@@ -50,5 +50,54 @@ await kindle.getByText('lido').first().waitFor().catch(async (e) => {
 await kindle.scrollIntoViewIfNeeded();
 await d.screenshot({ path: `${OUT}/16-web-do-kindle.png` });
 
+// Tela Kindle (computador): aparelhos, Progress sync, Kindle sem desbloqueio e livros.
+const k = d;
+await k.goto(`${WEB}/kindle`);
+await k.getByRole('heading', { name: 'Livros' }).waitFor();
+await k.waitForTimeout(800);
+await k.screenshot({ path: `${OUT}/24-web-kindle.png`, fullPage: true });
+
+// Credencial do Progress sync (mostrada uma vez).
+await k.getByRole('button', { name: 'Gerar credencial' }).click();
+const cred = k.getByRole('dialog');
+await cred.getByText('Senha', { exact: true }).waitFor();
+await k.waitForTimeout(400);
+await cred.screenshot({ path: `${OUT}/25-web-progress-sync.png` });
+await k.getByRole('button', { name: 'Já anotei' }).click();
+
+// Import do My Clippings.txt (Kindle sem desbloqueio): prévia antes de importar.
+const clip = (t, a, meta, body) => `${t} (${a})\n${meta}\n\n${body}\n==========\n`;
+const clippings =
+  clip('Memórias Póstumas de Brás Cubas', 'Machado de Assis', '- Seu destaque na página 12 | posição 170-172 | Adicionado: segunda-feira', 'Não tive filhos, não transmiti a nenhuma criatura o legado da nossa miséria.') +
+  clip('Memórias Póstumas de Brás Cubas', 'Machado de Assis', '- Sua nota na página 12 | posição 172 | Adicionado: segunda-feira', 'Final famoso: reler junto com Dom Casmurro.') +
+  clip('O Alienista', 'Machado de Assis', '- Seu destaque na página 3 | posição 40-41 | Adicionado: terça-feira', 'A ciência é o meu emprego único; Itaguaí é o meu universo.');
+await k.locator('#clippings').setInputFiles({ name: 'My Clippings.txt', mimeType: 'text/plain', buffer: Buffer.from(clippings) });
+const semDesbloqueio = k.locator('section', { has: k.getByRole('heading', { name: 'Kindle sem desbloqueio' }) });
+await semDesbloqueio.getByText('livro(s)').waitFor();
+await semDesbloqueio.screenshot({ path: `${OUT}/26-web-my-clippings.png` });
+await semDesbloqueio.getByRole('button', { name: 'Importar', exact: true }).click();
+await semDesbloqueio.getByText('importados').waitFor();
+
+// Vincular um livro a um tópico.
+await k.getByRole('button', { name: 'Vincular' }).first().click();
+const link = k.getByRole('dialog');
+await link.getByText('Escolher na trilha').waitFor();
+await k.waitForTimeout(800);
+await link.screenshot({ path: `${OUT}/27-web-vincular.png` });
+await k.keyboard.press('Escape');
+
+// Menu da trilha (Baixar EPUB / Enviar ao Kindle) e o diálogo do envio.
+await k.goto(`${WEB}/`);
+const card = k.locator('div.surface', { hasText: 'Literatura Brasileira' }).filter({ has: k.getByRole('button', { name: 'Ações' }) }).first();
+await card.getByRole('button', { name: 'Ações' }).click();
+await k.getByRole('menuitem', { name: 'Enviar ao Kindle' }).waitFor();
+await k.waitForTimeout(300);
+await k.screenshot({ path: `${OUT}/28-web-menu-trilha.png` });
+await k.getByRole('menuitem', { name: 'Enviar ao Kindle' }).click();
+const send = k.getByRole('dialog');
+await send.getByText('kindle.com').waitFor();
+await k.waitForTimeout(400);
+await send.screenshot({ path: `${OUT}/29-web-enviar-kindle.png` });
+
 await browser.close();
 console.log('✓ prints web em', OUT);
