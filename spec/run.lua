@@ -1,5 +1,6 @@
 -- Testes sem KOReader e sem rede: `luajit spec/run.lua` (ou `make test`).
--- Cobrem o que tem regra — a fila offline e o cliente HTTP (troca de token, 401, pareamento).
+-- Cobrem o que tem regra — a fila offline, o cliente HTTP (troca de token, 401, pareamento) e as
+-- regras da trilha do navegador (trava, checklist, fila de ações, cache).
 -- A interface (main.lua) depende de widgets do KOReader: só a sintaxe é checada aqui; o resto é
 -- o roteiro manual do README (emulador).
 
@@ -7,6 +8,7 @@ package.path = "arborr.koplugin/?.lua;" .. package.path
 local Queue = require("arborr_queue")
 local Api = require("arborr_api")
 local Update = require("arborr_update")
+local Trail = require("arborr_trail")
 
 local passed, failed = 0, 0
 local function test(name, fn)
@@ -342,10 +344,147 @@ test("install troca a pasta do plugin; zip quebrado ou malicioso não mexe na at
     fs.purgeDir(dir)
 end)
 
+-- ---------------------------------------------------------------------------
+-- Trilha no aparelho (regras do graph-utils.ts do backend, fila de ações, cache)
+-- ---------------------------------------------------------------------------
+
+--- A → B (prereq), B → C (suggested); grupo G com D dentro; D tem checklist r1, r2.
+local function sampleGraph()
+    return {
+        nodes = {
+            { id = "A", label = "A", type = "topic", status = "not_started", orderIndex = 0 },
+            { id = "B", label = "B", type = "topic", status = "not_started", orderIndex = 1 },
+            { id = "C", label = "C", type = "topic", status = "not_started", orderIndex = 2 },
+            { id = "G", label = "G", type = "group", status = "not_started", orderIndex = 3 },
+            { id = "D", label = "D", type = "topic", status = "not_started", orderIndex = 0, parentGroupId = "G" },
+        },
+        edges = {
+            { id = "e1", sourceId = "A", targetId = "B", kind = "prereq" },
+            { id = "e2", sourceId = "B", targetId = "C", kind = "suggested" },
+        },
+        resources = {
+            { id = "r2", nodeId = "D", title = "Dois", checked = false, orderIndex = 1 },
+            { id = "r1", nodeId = "D", title = "Um", checked = false, orderIndex = 0 },
+        },
+    }
+end
+
+test("trava: só prereq trava; blocking dá os pendentes; próximo pula travado e entra no grupo", function()
+    local g = sampleGraph()
+    local locked = Trail.locked(g)
+    eq(locked.B, true, "B travado por A")
+    eq(locked.C, nil, "suggested não trava")
+    eq(Trail.blocking(g, "B")[1], "A", "conclua antes")
+    eq(Trail.nextTopic(g).id, "A", "próximo")
+    g.nodes[1].status = "done"
+    eq(Trail.locked(g).B, nil, "A concluído destrava B")
+    eq(Trail.nextTopic(g).id, "B", "próximo depois de A")
+    for _, n in ipairs(g.nodes) do if n.id ~= "D" then n.status = "done" end end
+    eq(Trail.nextTopic(g).id, "D", "entra no grupo")
+    local done, total = Trail.progress(g)
+    eq(done, 3, "grupo não conta"); eq(total, 4, "total só tópicos")
+    eq(#Trail.children(g, nil), 4, "raiz"); eq(Trail.children(g, "G")[1].id, "D", "filho do grupo")
+end)
+
+test("status manual: recusa com checklist e travado; voltar a não iniciado sempre pode", function()
+    local g = sampleGraph()
+    local ok, why = Trail.canSetStatus(g, "D", "done")
+    eq(ok, false, "D tem checklist"); assert(why:find("checklist"), why)
+    ok, why = Trail.canSetStatus(g, "B", "in_progress")
+    eq(ok, false, "B travado"); eq(why, "nó bloqueado por pré-requisitos", "mensagem do servidor")
+    eq(Trail.canSetStatus(g, "B", "not_started"), true, "voltar")
+    eq(Trail.canSetStatus(g, "A", "done"), true, "A livre")
+    eq((Trail.canSetStatus(g, "X", "done")), false, "sumiu")
+end)
+
+test("checklist: ordem obrigatória e status derivado ao aplicar", function()
+    local g = sampleGraph()
+    local ok, why = Trail.canCheck(g, "r2", true)
+    eq(ok, false, "fora de ordem"); eq(why, "conclua os itens anteriores primeiro", "mensagem")
+    eq(Trail.canCheck(g, "r1", true), true, "primeiro")
+    Trail.apply(g, { kind = "check", rid = "R", nid = "D", id = "r1", checked = true })
+    eq(Trail.node(g, "D").status, "in_progress", "1 de 2")
+    eq(Trail.canCheck(g, "r1", false), true, "desmarcar o último")
+    Trail.apply(g, { kind = "check", rid = "R", nid = "D", id = "r2", checked = true })
+    eq(Trail.node(g, "D").status, "done", "2 de 2")
+    ok, why = Trail.canCheck(g, "r1", false)
+    eq(ok, false, "não é o último"); eq(why, "desmarque o último item primeiro", "mensagem")
+end)
+
+test("excluir tópico: cascata de arestas e recursos; filhos do grupo sobem", function()
+    local g = sampleGraph()
+    Trail.apply(g, { kind = "delete", rid = "R", nid = "A" })
+    eq(Trail.node(g, "A"), nil, "nó")
+    eq(#g.edges, 1, "aresta de A some")
+    eq(Trail.locked(g).B, nil, "B destrava")
+    Trail.apply(g, { kind = "delete", rid = "R", nid = "G" })
+    eq(Trail.node(g, "D").parentGroupId, nil, "D sobe para a raiz")
+    Trail.apply(g, { kind = "delete", rid = "R", nid = "D" })
+    eq(#g.resources, 0, "checklist de D some")
+end)
+
+test("fila de ações: ordem mantida, status último vence, excluir absorve o tópico, ack por identidade", function()
+    local ops = {}
+    local c1 = { kind = "check", rid = "R", nid = "D", id = "r1", checked = true }
+    local c2 = { kind = "check", rid = "R", nid = "D", id = "r2", checked = true }
+    Trail.opPut(ops, c1)
+    Trail.opPut(ops, { kind = "status", rid = "R", nid = "A", status = "in_progress" })
+    Trail.opPut(ops, c2)
+    Trail.opPut(ops, { kind = "status", rid = "R", nid = "A", status = "done" })
+    eq(#ops, 3, "status coalescido")
+    eq(ops[1], c1, "ordem"); eq(ops[2].status, "done", "último vence no lugar"); eq(ops[3], c2, "ordem")
+    Trail.opPut(ops, { kind = "delete", rid = "R", nid = "D" })
+    eq(#ops, 2, "checks de D saem"); eq(ops[2].kind, "delete", "delete no fim")
+    local same = { kind = "status", rid = "R", nid = "A", status = "done" }
+    Trail.opDone(ops, same)
+    eq(#ops, 2, "igual mas outra tabela fica")
+    Trail.opDone(ops, ops[1])
+    eq(#ops, 1, "a mandada sai")
+end)
+
+test("replay: trilha rebaixada recebe o que ainda está na fila", function()
+    local g = sampleGraph()
+    local ops = { { kind = "status", rid = "R", nid = "A", status = "done" },
+        { kind = "status", rid = "OUTRA", nid = "B", status = "done" } }
+    Trail.replay(g, ops, "R")
+    eq(Trail.node(g, "A").status, "done", "aplicada")
+    eq(Trail.node(g, "B").status, "not_started", "de outra trilha não")
+end)
+
+test("cache: escreve e lê de volta; arquivo ausente ou corrompido = nil", function()
+    local json = fakeJson()
+    local path = os.tmpname()
+    assert(Trail.write(path, { a = 1 }, json.encode), "write")
+    eq(Trail.read(path, json.decode).a, 1, "volta")
+    eq(Trail.read(path .. "-nao-existe", json.decode), nil, "ausente")
+    local f = io.open(path, "w"); f:write("lixo"); f:close()
+    eq(Trail.read(path, function() error("json inválido") end), nil, "corrompido")
+    os.remove(path)
+    eq(Trail.ago(30), "agora", "agora"); eq(Trail.ago(600), "há 10 min", "min")
+    eq(Trail.ago(7200), "há 2 h", "h"); eq(Trail.ago(172800), "há 2 dias", "dias")
+end)
+
+test("rotas do navegador: status, excluir, desmarcar e grafo", function()
+    local bodies = {}
+    local api, calls = client({
+        ["POST /api/devices/session"] = function() return 200, { accessToken = "jwt", expiresIn = 900 } end,
+        ["POST /api/roadmaps/R/nodes/N/status"] = function(_, b) bodies.status = b; return 200, { id = "N" } end,
+        ["DELETE /api/roadmaps/R/nodes/N"] = function(_, b) bodies.delete = b; return 200, { ok = true } end,
+        ["POST /api/roadmaps/R/resources/X/check"] = function(_, b) bodies.check = b; return 200, { ok = true } end,
+        ["GET /api/roadmaps/R/graph"] = function() return 200, { nodes = {} } end,
+    }, { device_token = "dt" })
+    assert(api:setStatus("R", "N", "done")); eq(bodies.status.status, "done", "status")
+    assert(api:deleteNode("R", "N")); eq(bodies.delete, nil, "DELETE sem corpo")
+    assert(api:checkResource("R", "X", false)); eq(bodies.check.checked, false, "desmarca")
+    assert(api:checkResource("R", "X")); eq(bodies.check.checked, true, "padrão marca")
+    assert(api:graph("R")); eq(calls[#calls], "GET /api/roadmaps/R/graph", "grafo")
+end)
+
 test("main.lua e _meta.lua compilam (LuaJIT / Lua 5.1)", function()
     assert(loadfile("arborr.koplugin/main.lua"))
     assert(loadfile("arborr.koplugin/_meta.lua"))
     assert(loadfile("arborr.koplugin/arborr_update.lua"))
+    assert(loadfile("arborr.koplugin/arborr_browser.lua"))
 end)
 
 print(string.format("\n%d ok, %d falha(s)", passed, failed))

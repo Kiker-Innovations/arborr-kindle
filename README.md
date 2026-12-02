@@ -6,7 +6,10 @@ Plugin do [KOReader](https://koreader.rocks) que liga o seu e-reader à sua tril
 - **Destaques e notas** do livro chegam no tópico da trilha ligado a ele (seção "Do Kindle").
 - **Progresso e tempo de leitura** aparecem no tópico, perto da estimativa de tempo dele.
 - **Fim do livro → concluir o tópico**: o plugin pergunta e marca o livro no checklist do tópico.
-- **O que estudar agora**: a próxima recomendação de cada pasta, direto no Kindle.
+- **Suas trilhas no Kindle**: pastas → trilhas → tópicos, com o conteúdo de cada tópico formatado,
+  o que estudar agora e o próximo tópico de cada trilha.
+- **Status, checklist e excluir tópico pelo Kindle**, refletidos no Arborr web — inclusive sem
+  Wi-Fi (a ação espera na fila).
 - **Baixar a trilha em EPUB**: um capítulo por tópico, salvo na pasta `Arborr/` do aparelho.
 - **Sem senha no Kindle**: o aparelho mostra um código e um QR; você aprova no celular.
 - **Funciona sem rede**: o que não deu para enviar fica numa fila e vai quando houver Wi-Fi.
@@ -59,7 +62,10 @@ Desbloquear é por sua conta e risco; não há método público para todo modelo
                ├── _meta.lua
                ├── main.lua
                ├── arborr_api.lua
-               └── arborr_queue.lua
+               ├── arborr_browser.lua
+               ├── arborr_queue.lua
+               ├── arborr_trail.lua
+               └── arborr_update.lua
    ```
 
    | Aparelho | Pasta |
@@ -81,9 +87,9 @@ Toque no topo da tela para abrir o menu, aba **Ferramentas** (chave inglesa e ch
 
 | Biblioteca do KOReader | Ferramentas › Arborr | Menu do Arborr |
 |---|---|---|
-| <img src="docs/prints/01-biblioteca.png" alt="Biblioteca do KOReader com Dom Casmurro" width="300"> | <img src="docs/prints/02-menu-ferramentas.png" alt="Aba Ferramentas com o item Arborr" width="300"> | <img src="docs/prints/03-menu-arborr.png" alt="Menu do Arborr com Parear com o Arborr" width="300"> |
+| <img src="docs/prints/01-biblioteca.png" alt="Biblioteca do KOReader com Dom Casmurro" width="300"> | <img src="docs/prints/02-menu-ferramentas.png" alt="Aba Ferramentas com o item Arborr" width="300"> | <img src="docs/prints/03-menu-arborr.png" alt="Menu do Arborr com Abrir trilhas e Parear com o Arborr" width="300"> |
 
-Antes de parear, só **Parear com o Arborr** e **Servidor** ficam ativos.
+Antes de parear, só **Parear com o Arborr**, **Procurar atualização** e **Servidor** ficam ativos.
 
 ### 4. Parear (sem digitar senha no Kindle)
 
@@ -104,10 +110,17 @@ código. A tela mostra o nome do aparelho que pediu — só aprove se foi você.
 O código vale 10 minutos. Para desconectar: no Kindle, Arborr › Desconectar; no Arborr,
 Kindle › Aparelhos (revoga de vez).
 
+### 5. Abrir suas trilhas
+
+Ferramentas › Arborr › **Abrir trilhas**: suas pastas, trilhas e tópicos, com o que estudar agora.
+Toque numa pasta, numa trilha, num tópico para ler — [tutorial completo](docs/funcionalidades.md#navegar-pelas-suas-trilhas-abrir-trilhas).
+
+<img src="docs/prints/30-inicio.png" alt="Início do Arborr no Kindle: Estudar agora e pastas" width="300">
+
 ## Usar
 
-Ler, grifar e sincronizar, ligar livro a tópico, concluir tópico, o que estudar agora, ler a
-trilha (markdowns) no Kindle, atualizar sem cabo, tela Kindle no Arborr, Progress sync, My
+Navegar pelas trilhas, ler um tópico, status e checklist, excluir tópico, sem Wi-Fi, ler, grifar e
+sincronizar, ligar livro a tópico, concluir tópico, baixar a trilha em EPUB, atualizar sem cabo, tela Kindle no Arborr, Progress sync, My
 Clippings e Send to Kindle: **[tutorial de cada funcionalidade, com prints](docs/funcionalidades.md)**.
 
 ## Mais documentação

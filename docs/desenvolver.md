@@ -3,7 +3,7 @@
 Comandos, testes, simulador e release. Instalação no [README](../README.md).
 
 ```bash
-make test         # fila offline e cliente HTTP (luajit, sem KOReader)
+make test         # fila offline, cliente HTTP e regras da trilha (luajit, sem KOReader)
 make lint         # luacheck + invariantes das skills
 make zip          # dist/arborr.koplugin-<versão>.zip
 make install-mac  # aponta o KOReader do macOS para este repo (extra_plugin_paths)
@@ -31,8 +31,23 @@ pareamento pela API. Os prints do celular/navegador saem do Arborr web com Playw
 ```bash
 # Arborr local no ar (API + web) e uma conta de teste:
 ARBORR_EMAIL=... ARBORR_PASSWORD=... make prints
+
+# Só o navegador (parear + Início → tópico → checklist → status → excluir → sem Wi-Fi), prints 30–44.
+# A conta de teste precisa das trilhas de exemplo (`make seed` no backend); o `--preparar` do
+# aprovar.py devolve "Fundamentos de Teoria Musical" ao estado do seed e recria o "Rascunho".
+ARBORR_TOUR_ONLY=navegador ARBORR_EMAIL=... ARBORR_PASSWORD=... tools/simulador-kindle/rodar.sh
+
+# Outras telas (responsividade): Início, trilha e tópico com sufixo no nome do print.
+SIM_W=600 SIM_H=800 SIM_DPI=167 ARBORR_TOUR_TAG=-basic ARBORR_TOUR_ONLY=navegador ... rodar.sh
+SIM_W=1264 SIM_H=1680 SIM_DPI=300 ARBORR_TOUR_TAG=-pw12 ARBORR_TOUR_ONLY=navegador ... rodar.sh
+
+# Print 43 (a trilha no web depois do roteiro), com o web local apontando para a mesma API:
+WEB=http://localhost:5173 EMAIL=... PASSWORD=... ONLY=navegador TRAIL=/r/<id> \
+  node tools/simulador-kindle/prints-web.mjs docs/prints
 ```
 
-O simulador já pegou dois bugs que só aparecem no KOReader de verdade: o QR saía minúsculo (sem
-largura, o `QRMessage` desenha no tamanho nativo) e um `unschedule(nil)` no primeiro grifo.
+O simulador já pegou bugs que só aparecem no KOReader de verdade: o QR saía minúsculo (sem
+largura, o `QRMessage` desenha no tamanho nativo), um `unschedule(nil)` no primeiro grifo e, no
+navegador, a lista numerada do markdown cortada à esquerda no Paperwhite 12 (o MuPDF ignora
+`<style>` fora do `<head>`; o recuo vai inline na tag).
 

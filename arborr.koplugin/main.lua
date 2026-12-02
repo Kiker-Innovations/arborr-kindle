@@ -4,7 +4,9 @@ Arborr para KOReader: o e-reader alimenta a trilha de estudos.
 - Pareia o aparelho com a conta (código + QR, RFC 8628), sem digitar senha no e-reader.
 - Manda destaques, notas, progresso e tempo de leitura do livro aberto (fila offline).
 - Mostra o tópico da trilha ligado ao livro; no fim do livro, oferece concluir o tópico.
-- "O que estudar agora" e download da trilha em EPUB.
+- Navegador (`arborr_browser.lua`): Início → pastas → trilhas → tópicos → conteúdo markdown, com
+  status, checklist e excluir tópico; tudo lido do cache (funciona sem Wi-Fi) e as ações em fila.
+- Download da trilha em EPUB.
 
 Nunca liga o Wi-Fi sozinho: em segundo plano só sincroniza se já houver rede (fechar o livro,
 suspender, reconectar). Ações do menu pedem a rede como o resto do KOReader.
@@ -19,9 +21,7 @@ local Device = require("device")
 local Dispatcher = require("dispatcher")
 local InfoMessage = require("ui/widget/infomessage")
 local InputDialog = require("ui/widget/inputdialog")
-local KeyValuePage = require("ui/widget/keyvaluepage")
 local LuaSettings = require("luasettings")
-local Menu = require("ui/widget/menu")
 local NetworkMgr = require("ui/network/manager")
 local QRMessage = require("ui/widget/qrmessage")
 local UIManager = require("ui/uimanager")
@@ -32,7 +32,9 @@ local T = require("ffi/util").template
 -- Nomes `arborr_*`: o `package.loaded` é global no KOReader, e um `require("api")` genérico
 -- colidiria com o módulo de outro plugin.
 local Api = require("arborr_api")
+local Browser = require("arborr_browser")
 local Queue = require("arborr_queue")
+local Trail = require("arborr_trail")
 local Update = require("arborr_update")
 
 --- Intervalo entre duas viradas de página acima disto não é leitura (o aparelho ficou parado).
@@ -57,6 +59,9 @@ function Arborr:init()
     -- Chaves (`pos|texto`) dos destaques que existiam na última coleta, por livro: o que sumir
     -- delas foi apagado no aparelho e é apagado no Arborr também.
     self.known = self.store:readSetting("known") or {}
+    -- Ações do navegador ainda não confirmadas pelo servidor (status, checklist, excluir), em ordem.
+    self.ops = self.store:readSetting("ops") or {}
+    self.recent = self.store:readSetting("recent")
     self.api = Api.new{ cfg = self.cfg, save = function() self:save() end }
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
@@ -69,12 +74,18 @@ function Arborr:save()
     self.store:saveSetting("books", self.books)
     self.store:saveSetting("synced", self.synced)
     self.store:saveSetting("known", self.known)
+    self.store:saveSetting("ops", self.ops)
+    self.store:saveSetting("recent", self.recent)
     self.store:flush()
 end
 
 function Arborr:onDispatcherRegisterActions()
     Dispatcher:registerAction("arborr_sync", {
         category = "none", event = "ArborrSync", title = "Arborr: sincronizar agora", general = true,
+    })
+    -- Gesto/atalho para abrir o navegador direto (Configurações › Gestos).
+    Dispatcher:registerAction("arborr_open", {
+        category = "none", event = "ArborrOpen", title = "Arborr: abrir trilhas", general = true,
     })
 end
 
@@ -245,6 +256,8 @@ end
 --- lote (repetir daria o mesmo erro para sempre e travaria a fila). Devolve `ok, err`.
 function Arborr:drain()
     if not self.api:isPaired() then return false, "Pareie o aparelho primeiro." end
+    local ops_ok, ops_err = self:drainOps()
+    if not ops_ok then return false, ops_err end
     for _ = 1, 20 do
         if not next(self.queue.items or {}) then break end
         local payload, sent = Queue.batch(self.queue)
@@ -268,7 +281,7 @@ end
 
 --- Em segundo plano: só se já houver rede. Nunca liga o Wi-Fi.
 function Arborr:backgroundSync()
-    if not self.api:isPaired() or not next(self.queue.items or {}) then return end
+    if not self.api:isPaired() or (not next(self.queue.items or {}) and #self.ops == 0) then return end
     if NetworkMgr:isOnline() then
         local ok, err = self:drain()
         if not ok then logger.info("Arborr: sincronização adiada:", err) end
@@ -454,10 +467,13 @@ end
 
 function Arborr:unpair()
     UIManager:show(ConfirmBox:new{
-        text = "Desconectar este aparelho do Arborr?\n\nO que ainda não foi enviado continua guardado e vai quando você parear de novo.",
+        text = "Desconectar este aparelho do Arborr?\n\n"
+            .. "Destaques e leitura ainda não enviados continuam guardados e vão quando você parear de novo. "
+            .. "As trilhas guardadas e as ações na fila são apagadas.",
         ok_text = "Desconectar",
         ok_callback = function()
             self.api:forget()
+            self:clearBrowser()
             notify("Arborr: aparelho desconectado. Para revogar de vez, remova-o em arborr.com.br/kindle.")
         end,
     })
@@ -557,47 +573,259 @@ function Arborr:showSuggestions(b, list)
 end
 
 -- ---------------------------------------------------------------------------
--- O que estudar agora / baixar trilha
+-- Navegador: dados (cache em disco, fila de ações, rede). A tela é o `arborr_browser.lua`.
 -- ---------------------------------------------------------------------------
 
-local function showMenu(title, items)
-    local menu
-    menu = Menu:new{
-        title = title,
-        item_table = items,
-        covers_fullscreen = true,
-        is_borderless = true,
-        is_popout = false,
-        close_callback = function() UIManager:close(menu) end,
-    }
-    UIManager:show(menu)
+--- Trilha baixada há mais que isto é rebaixada ao abrir — só se o Wi-Fi já estiver ligado.
+local GRAPH_STALE = 300
+
+function Arborr:cacheDir()
+    local dir = DataStorage:getSettingsDir() .. "/arborr"
+    util.makePath(dir)
+    return dir
 end
 
-function Arborr:showNextUp()
-    if not self.api:isPaired() then return self:pair() end
+local function safeId(id)
+    -- Id vira nome de arquivo: só UUID (letras, números, hífen). Nada de `..` nem `/`.
+    return (tostring(id):gsub("[^%w%-]", ""))
+end
+
+--- Outra conta (desconectar, trocar de servidor): trilhas em cache e ações na fila eram da conta
+--- antiga — não podem aparecer nem ser enviadas para a nova.
+function Arborr:clearBrowser()
+    local dir = DataStorage:getSettingsDir() .. "/arborr"
+    if util.pathExists(dir) then require("ffi/util").purgeDir(dir) end
+    self._index, self._graph, self._graph_id = nil, nil, nil
+    self.ops, self.recent = {}, nil
+    self:save()
+end
+
+function Arborr:index()
+    if not self._index then
+        self._index = Trail.read(self:cacheDir() .. "/index.json", self.api.json.decode)
+    end
+    return self._index
+end
+
+function Arborr:cachedGraph(rid)
+    if not (self._graph and self._graph_id == rid) then
+        self._graph_id = rid
+        self._graph = Trail.read(self:cacheDir() .. "/trail-" .. safeId(rid) .. ".json", self.api.json.decode)
+    end
+    return self._graph
+end
+
+function Arborr:storeGraph(rid, g)
+    self._graph_id, self._graph = rid, g
+    Trail.write(self:cacheDir() .. "/trail-" .. safeId(rid) .. ".json", g, self.api.json.encode)
+end
+
+--- Online: baixa pastas, trilhas e "estudar agora". `ok, err`.
+function Arborr:fetchIndex()
+    local folders, err = self.api:folders()
+    if not folders then return false, err end
+    local roadmaps, rerr = self.api:roadmaps()
+    if not roadmaps then return false, rerr end
+    -- A recomendação depende do grafo de conhecimento de cada pasta: sem ela, a tela segue.
+    local next_up = self.api:nextUp()
+    local old = self:index() or {}
+    self._index = { folders = folders, roadmaps = roadmaps, next_up = next_up or old.next_up or {},
+        fetched_at = os.time() }
+    Trail.write(self:cacheDir() .. "/index.json", self._index, self.api.json.encode)
+    return true
+end
+
+--- Online: baixa uma trilha e reaplica o que ainda está na fila (o servidor não viu).
+function Arborr:fetchGraph(rid)
+    local g, err = self.api:graph(rid)
+    if not g then return false, err end
+    g._fetched_at = os.time()
+    Trail.replay(g, self.ops, rid)
+    self:storeGraph(rid, g)
+    return true
+end
+
+--- Garante a trilha no cache. Com cache: abre na hora (rebaixa se velha e o Wi-Fi já está
+--- ligado). Sem cache: baixa — e se não houver rede, pede o Wi-Fi (é ação da pessoa) e chama
+--- `retry` depois. Devolve se dá para abrir AGORA.
+function Arborr:ensureGraph(rid, retry)
+    local g = self:cachedGraph(rid)
+    if g then
+        if NetworkMgr:isOnline() and os.time() - (tonumber(g._fetched_at) or 0) > GRAPH_STALE then
+            busy("Arborr: atualizando a trilha…", function()
+                self:drainOps()
+                self:fetchGraph(rid)
+            end)
+        end
+        return true
+    end
+    local function fetch()
+        local ok, err
+        busy("Arborr: baixando a trilha…", function() ok, err = self:fetchGraph(rid) end)
+        if not ok then notify("Arborr: " .. tostring(err)) end
+        return ok
+    end
+    if NetworkMgr:isOnline() then return fetch() end
     NetworkMgr:runWhenOnline(function()
-        local folders, next_up, err
-        busy("Arborr: buscando o que estudar…", function()
-            folders, err = self.api:folders()
-            if folders then next_up, err = self.api:nextUp() end
-        end)
-        if not next_up then return notify("Arborr: " .. tostring(err)) end
-        local names = {}
-        for _, f in ipairs(folders) do names[f.id] = f.name end
-        local pairs_ = {}
-        for _, n in ipairs(next_up) do
-            if type(n.top) == "table" then
-                pairs_[#pairs_ + 1] = { names[n.folderId] or "Pasta", n.top.label }
-                if n.top.reason and n.top.reason ~= "" then pairs_[#pairs_ + 1] = { "", n.top.reason } end
-                pairs_[#pairs_ + 1] = "----"
-            end
-        end
-        if #pairs_ == 0 then
-            return notify("Arborr: nenhuma recomendação agora. Ela vem do grafo de conhecimento de cada pasta: "
-                .. "gere o grafo no Arborr ou conclua um pré-requisito.")
-        end
-        UIManager:show(KeyValuePage:new{ title = "O que estudar agora", kv_pairs = pairs_ })
+        if fetch() and retry then retry() end
     end)
+    return false
+end
+
+function Arborr:refreshTrailNow(rid, done)
+    NetworkMgr:runWhenOnline(function()
+        local ok, err
+        busy("Arborr: atualizando a trilha…", function()
+            self:drainOps()
+            ok, err = self:fetchGraph(rid)
+        end)
+        if not ok then return notify("Arborr: " .. tostring(err)) end
+        if done then done() end
+    end)
+end
+
+--- "Atualizar do Arborr": manda a fila, rebaixa o índice e a trilha aberta por último.
+function Arborr:refreshAll(done)
+    NetworkMgr:runWhenOnline(function()
+        local ok, err
+        busy("Arborr: atualizando…", function()
+            self:drainOps()
+            ok, err = self:fetchIndex()
+            if ok and self._graph_id then self:fetchGraph(self._graph_id) end
+        end)
+        if not ok then return notify("Arborr: " .. tostring(err)) end
+        if done then done() end
+    end)
+end
+
+function Arborr:freshness()
+    local idx = self:index()
+    if not idx then return "" end
+    local when = Trail.ago(os.time() - (tonumber(idx.fetched_at) or 0))
+    local text = NetworkMgr:isOnline() and T("Atualizado %1", when) or T("Sem Wi-Fi · atualizado %1", when)
+    local n = #self.ops
+    if n > 0 then text = text .. T(" · %1 na fila", n) end
+    return text
+end
+
+function Arborr:pendingActions() return #self.ops end
+
+function Arborr:remember(rid, nid)
+    self.recent = { rid = rid, nid = nid }
+    self:save()
+end
+
+--- Último tópico aberto, se ainda existe na trilha baixada ("Continuar" no Início).
+function Arborr:recentTopic()
+    local r = self.recent
+    if not (r and r.rid) then return nil end
+    local g = self:cachedGraph(r.rid)
+    local n = g and Trail.node(g, r.nid)
+    if not n then return nil end
+    return { rid = r.rid, nid = r.nid, label = n.label }
+end
+
+--- Ação da pessoa (status, checklist, excluir tópico): valida com as regras do servidor, aplica
+--- na hora no cache, enfileira e — se o Wi-Fi já estiver ligado — manda. Sem rede, fica na fila
+--- e vai na próxima sincronização (nunca liga o Wi-Fi sozinho).
+function Arborr:act(op)
+    local g = self:cachedGraph(op.rid)
+    if not g then return false end
+    local ok, why
+    if op.kind == "status" then
+        ok, why = Trail.canSetStatus(g, op.nid, op.status)
+    elseif op.kind == "check" then
+        ok, why = Trail.canCheck(g, op.id, op.checked)
+    else
+        ok, why = Trail.node(g, op.nid) ~= nil, "o tópico não existe mais"
+    end
+    if not ok then
+        notify("Arborr: " .. why .. ".")
+        return false
+    end
+    Trail.apply(g, op)
+    self:storeGraph(op.rid, g)
+    Trail.opPut(self.ops, op)
+    self:save()
+    if NetworkMgr:isOnline() then
+        local rejected
+        busy("Arborr: salvando…", function()
+            rejected = select(3, self:drainOps())
+        end)
+        if rejected and #rejected > 0 then notify("Arborr: " .. table.concat(rejected, "\n")) end
+    end
+    return true
+end
+
+local function sendOp(api, op)
+    if op.kind == "status" then return api:setStatus(op.rid, op.nid, op.status) end
+    if op.kind == "check" then return api:checkResource(op.rid, op.id, op.checked) end
+    return api:deleteNode(op.rid, op.nid)
+end
+
+--- Manda a fila de ações NA ORDEM. 4xx = o servidor recusou (trava/ordem mudou no web, tópico
+--- sumiu): sai da fila e a trilha é rebaixada para a tela voltar à verdade. Rede/5xx/401/429:
+--- para e tenta depois. `ok, err, rejected`.
+function Arborr:drainOps()
+    if not self.api:isPaired() then return false, "Pareie o aparelho primeiro." end
+    local rejected, stale = {}, {}
+    while self.ops[1] do
+        local op = self.ops[1]
+        local data, err, code = sendOp(self.api, op)
+        if data or (code == 404 and op.kind == "delete") then
+            Trail.opDone(self.ops, op)
+        elseif code and code >= 400 and code < 500 and code ~= 401 and code ~= 429 then
+            logger.warn("Arborr: ação recusada:", op.kind, code, err)
+            Trail.opDone(self.ops, op)
+            rejected[#rejected + 1] = tostring(err)
+            stale[op.rid] = true
+        else
+            self:save()
+            return false, err, rejected
+        end
+    end
+    self:save()
+    for rid in pairs(stale) do self:fetchGraph(rid) end
+    return true, nil, rejected
+end
+
+function Arborr:openBrowser(levels, level)
+    if not self.api:isPaired() then return self:pair() end
+    local function show()
+        if self.browser then UIManager:close(self.browser) end
+        self.browser = Browser:new{
+            plugin = self,
+            levels = levels,
+            level = level,
+            -- Girar a tela: o Menu fecha e chama isto; reabre no mesmo nível.
+            _manager = self,
+            _recreate_func = function()
+                local b = self.browser
+                self:openBrowser(b and b.levels, b and b.level)
+            end,
+        }
+        UIManager:show(self.browser)
+    end
+    if self:index() then
+        if NetworkMgr:isOnline() and not levels then
+            busy("Arborr: atualizando…", function()
+                self:drainOps()
+                self:fetchIndex()
+            end)
+        end
+        return show()
+    end
+    NetworkMgr:runWhenOnline(function()
+        local ok, err
+        busy("Arborr: buscando suas trilhas…", function() ok, err = self:fetchIndex() end)
+        if not ok then return notify("Arborr: " .. tostring(err)) end
+        show()
+    end)
+end
+
+function Arborr:onArborrOpen()
+    self:openBrowser()
+    return true
 end
 
 local function slug(s)
@@ -625,26 +853,6 @@ function Arborr:downloadTrail(r)
     end)
 end
 
-function Arborr:showTrails()
-    if not self.api:isPaired() then return self:pair() end
-    NetworkMgr:runWhenOnline(function()
-        local list, err
-        busy("Arborr: buscando suas trilhas…", function() list, err = self.api:roadmaps() end)
-        if not list then return notify("Arborr: " .. tostring(err)) end
-        if #list == 0 then return notify("Arborr: nenhuma trilha ainda.") end
-        local items = {}
-        for _, r in ipairs(list) do
-            local p = type(r.progress) == "table" and r.progress or { done = 0, total = 0 }
-            items[#items + 1] = {
-                text = r.title,
-                mandatory = T("%1/%2", p.done or 0, p.total or 0),
-                callback = function() self:downloadTrail(r) end,
-            }
-        end
-        showMenu("Baixar trilha (EPUB)", items)
-    end)
-end
-
 function Arborr:editServer()
     local dialog
     dialog = InputDialog:new{
@@ -661,6 +869,7 @@ function Arborr:editServer()
                     self.cfg.base_url = url ~= "" and url or nil
                     -- Outro servidor = outra conta: o token daqui não vale lá.
                     self.api:forget()
+                    self:clearBrowser()
                     UIManager:close(dialog)
                 end,
             },
@@ -765,6 +974,12 @@ function Arborr:addToMainMenu(menu_items)
             local paired = self.api:isPaired()
             local items = {
                 {
+                    text = "Abrir trilhas",
+                    enabled_func = function() return self.api:isPaired() end,
+                    keep_menu_open = false,
+                    callback = function() self:openBrowser() end,
+                },
+                {
                     text = paired and "Aparelho conectado — desconectar" or "Parear com o Arborr",
                     keep_menu_open = false,
                     callback = function()
@@ -780,18 +995,8 @@ function Arborr:addToMainMenu(menu_items)
                 }
             end
             items[#items + 1] = {
-                text = "O que estudar agora",
-                enabled_func = function() return self.api:isPaired() end,
-                callback = function() self:showNextUp() end,
-            }
-            items[#items + 1] = {
-                text = "Baixar trilha (EPUB)",
-                enabled_func = function() return self.api:isPaired() end,
-                callback = function() self:showTrails() end,
-            }
-            items[#items + 1] = {
                 text_func = function()
-                    local n = Queue.pending(self.queue)
+                    local n = Queue.pending(self.queue) + #self.ops
                     return n > 0 and T("Sincronizar agora (%1 na fila)", n) or "Sincronizar agora"
                 end,
                 enabled_func = function() return self.api:isPaired() end,

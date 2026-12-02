@@ -3,6 +3,7 @@
 // Arborr web local.
 // Uso: WEB=http://localhost:5273 EMAIL=... PASSWORD=... CODE=BCDF-GHJK TOPIC=/r/<id>?node=<id> \
 //      node tools/simulador-kindle/prints-web.mjs docs/prints
+//      ONLY=navegador TRAIL=/r/<id> ... (só o print da trilha depois do roteiro do navegador)
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
@@ -12,6 +13,7 @@ const { WEB = 'http://localhost:5273', EMAIL, PASSWORD, CODE, TOPIC } = process.
 const OUT = process.argv[2] ?? 'docs/prints';
 
 const browser = await chromium.launch();
+const { ONLY, TRAIL } = process.env;
 const login = async (ctx) => {
   const page = await ctx.newPage();
   await page.goto(`${WEB}/login`);
@@ -23,6 +25,20 @@ const login = async (ctx) => {
   await page.waitForLoadState('networkidle');
   return page;
 };
+
+// Navegador do Kindle (`ONLY=navegador TRAIL=/r/<id>`): a trilha no web depois das ações feitas no
+// Kindle (checklist, status, tópico excluído) — refletidas ao abrir/focar a aba, sem F5.
+if (ONLY === 'navegador') {
+  const desk = await browser.newContext({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  const d = await login(desk);
+  await d.goto(`${WEB}${TRAIL}`);
+  await d.getByText('Formação de Acordes e Tríades').first().waitFor();
+  await d.waitForTimeout(1500);
+  await d.screenshot({ path: `${OUT}/43-web-reflete-kindle.png` });
+  await browser.close();
+  console.log('✓ print web do navegador em', OUT);
+  process.exit(0);
+}
 
 // Celular (tamanho de um iPhone comum), como quem escaneia o QR do Kindle.
 const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });

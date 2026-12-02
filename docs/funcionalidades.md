@@ -40,15 +40,98 @@ Arborr › Tópico deste livro › **Concluir tópico**.
 |---|---|
 | <img src="prints/21-fim-do-livro.png" alt="Pergunta: concluir o tópico?" width="300"> | <img src="prints/22-topico-concluido.png" alt="Aviso de tópico concluído" width="300"> |
 
-### O que estudar agora e baixar a trilha
+### Navegar pelas suas trilhas (Abrir trilhas)
 
-Arborr › **O que estudar agora** lista, por pasta, os próximos tópicos já destravados.
-Arborr › **Baixar trilha** baixa qualquer trilha sua como livro EPUB para a pasta `Arborr/` do
-Kindle.
+Ferramentas › Arborr › **Abrir trilhas** abre o Arborr em tela cheia, no jeito do próprio KOReader:
+lista paginada (nada de rolar em e-ink), as teclas de virar página passam as páginas, girar a tela
+refaz o layout, e o tamanho de letra e "itens por página" são os que você já escolheu no KOReader.
+Dá para pôr num gesto: Configurações › Gestos › **Arborr: abrir trilhas**.
 
-| O que estudar agora | Baixar trilha (EPUB) | Trilha baixada |
+- **Início**: "Continuar" (o último tópico que você abriu), "Estudar agora" (a recomendação de cada
+  pasta, que vem do grafo de conhecimento dela) e as pastas com quantos tópicos você já concluiu.
+  O subtítulo diz quando foi a última atualização e se há ações esperando rede.
+- **Pasta** → subpastas e trilhas, cada uma com `concluídos/total · %`.
+- **Trilha** → "Próximo" (o primeiro tópico destravado que falta), as categorias (em negrito, com o
+  progresso delas) e os tópicos. O estado está escrito ao lado: **✓ Concluído**, **◐ Em andamento**,
+  **○ Não iniciado** ou **Travado** (falta um pré-requisito) — nunca só um símbolo.
+- **Voltar**: a seta no canto de baixo, a tecla Voltar, ou o X do título (sobe um nível; no Início,
+  fecha). O ☰ do título tem **Atualizar do Arborr** e **Fechar o Arborr**.
+
+| Início | Pasta | Trilha | Categoria |
+|---|---|---|---|
+| <img src="prints/30-inicio.png" alt="Início: Estudar agora e pastas com progresso" width="220"> | <img src="prints/31-pasta.png" alt="Pasta com a trilha e o progresso" width="220"> | <img src="prints/32-trilha.png" alt="Trilha: Próximo, categorias e tópicos com estado em texto" width="220"> | <img src="prints/33-grupo.png" alt="Tópicos dentro de uma categoria" width="220"> |
+
+### Ler o conteúdo de um tópico
+
+Toque num tópico: o conteúdo dele (o markdown escrito no Arborr — títulos, listas, negrito,
+citações) abre formatado, com o estado, a estimativa e a trilha no topo, e o checklist no fim.
+**Localizar** busca no texto; as setas vão ao começo e ao fim. No KOReader anterior a 2026.07 o
+markdown aparece como texto simples.
+
+<img src="prints/34-topico.png" alt="Conteúdo do tópico Escalas Maiores e Menores formatado" width="300">
+
+### Marcar status e checklist
+
+No rodapé do tópico, o primeiro botão depende do tópico — igual ao Arborr web:
+
+- **Checklist n/m** (tópico com recursos): marque na ordem; toque de novo no último para desmarcar.
+  O status do tópico sai do checklist (todos marcados = concluído).
+- **Status** (tópico sem recursos): Não iniciado, Em andamento ou Concluído. Tópico travado só pode
+  voltar para "Não iniciado" — a caixa diz qual pré-requisito falta.
+
+| Checklist | Marcado | Status | Trilha atualizada |
+|---|---|---|---|
+| <img src="prints/35-checklist.png" alt="Checklist do tópico" width="220"> | <img src="prints/36-checklist-marcado.png" alt="Item do checklist marcado" width="220"> | <img src="prints/37-status.png" alt="Escolher o status do tópico" width="220"> | <img src="prints/38-trilha-atualizada.png" alt="Trilha com o tópico concluído e o seguinte destravado" width="220"> |
+
+Concluir um tópico destrava os que dependiam dele na hora — e conta na sua sequência de estudo.
+
+### Excluir um tópico
+
+Segure o dedo num tópico (ou use **Excluir tópico** dentro dele). O Kindle pede confirmação, com o
+nome do tópico: excluir apaga também o checklist e as conexões dele, aqui e no Arborr, e **não dá
+para desfazer**. Trilhas e pastas só são excluídas no Arborr web.
+
+| Segurar o tópico | Confirmar | Excluído |
 |---|---|---|
-| <img src="prints/12-estudar-agora.png" alt="Recomendações por pasta" width="260"> | <img src="prints/13-baixar-trilha.png" alt="Lista de trilhas para baixar em EPUB" width="260"> | <img src="prints/18-trilha-baixada.png" alt="Aviso: trilha salva na pasta Arborr" width="260"> |
+| <img src="prints/39-segurar-topico.png" alt="Ações do tópico: abrir, status, excluir" width="260"> | <img src="prints/40-excluir-confirmar.png" alt="Confirmação de exclusão do tópico" width="260"> | <img src="prints/41-excluido.png" alt="Trilha sem o tópico excluído" width="260"> |
+
+### Sem Wi-Fi
+
+Toda trilha que você abriu fica guardada no Kindle: dá para navegar e ler sem rede. Marcar status,
+checklist ou excluir sem rede funciona do mesmo jeito — a tela muda na hora e a ação entra numa
+fila, em ordem; o Início avisa "Sem Wi-Fi · N na fila". Ela vai sozinha quando o Wi-Fi já estiver
+ligado (o plugin nunca liga o Wi-Fi), ou em **Sincronizar agora**. Se nesse meio-tempo a trilha
+mudou no web e a ação não vale mais (ex.: um pré-requisito foi desmarcado), o Arborr recusa, o
+Kindle mostra o motivo e baixa a trilha de novo.
+
+<img src="prints/42-sem-wifi-fila.png" alt="Início sem Wi-Fi com 1 ação na fila" width="300">
+
+### No Arborr web
+
+O que você faz no Kindle aparece no Arborr: a trilha, o painel e as pastas recarregam sozinhos
+quando você volta para a aba (sem F5). Abaixo, a trilha no web depois do roteiro acima: checklist
+de "Escalas" marcado, "Formação de Acordes" concluído (pela fila sem Wi-Fi) e o rascunho excluído.
+
+<img src="prints/43-web-reflete-kindle.png" alt="Trilha no Arborr web refletindo as ações feitas no Kindle" width="760">
+
+### Baixar a trilha em EPUB
+
+Segure o dedo numa trilha: **Baixar EPUB** salva a trilha inteira como livro na pasta `Arborr/` do
+Kindle (**Atualizar trilha** baixa de novo o que mudou no web).
+
+| Segurar a trilha | Trilha baixada |
+|---|---|
+| <img src="prints/44-segurar-trilha.png" alt="Ações da trilha: atualizar e baixar EPUB" width="300"> | <img src="prints/18-trilha-baixada.png" alt="Aviso: trilha salva na pasta Arborr" width="300"> |
+
+### Telas de todos os Kindles
+
+O navegador usa os tamanhos do KOReader (escalados pela tela), então se ajusta do Kindle Basic ao
+Scribe. Abaixo, as mesmas telas num Kindle Basic (600×800, 167 ppi) e num Paperwhite 12ª geração
+(1264×1680, 300 ppi):
+
+| Basic — Início | Basic — Tópico | Paperwhite 12 — Trilha | Paperwhite 12 — Tópico |
+|---|---|---|---|
+| <img src="prints/30-inicio-basic.png" alt="Início no Kindle Basic" width="200"> | <img src="prints/34-topico-basic.png" alt="Tópico no Kindle Basic" width="200"> | <img src="prints/32-trilha-pw12.png" alt="Trilha no Paperwhite 12" width="220"> | <img src="prints/34-topico-pw12.png" alt="Tópico no Paperwhite 12" width="220"> |
 
 ### Ler os markdowns da trilha no Kindle
 
@@ -77,7 +160,7 @@ falhar no meio, a versão atual continua. Configurações, pareamento e fila nã
 
 ### Mais
 
-- **Sincronizar agora** mostra entre parênteses quantos itens ainda estão na fila.
+- **Sincronizar agora** mostra entre parênteses quantos itens ainda estão na fila (livros e ações).
 - Apagar um grifo no Kindle apaga ele no Arborr no próximo envio.
 - **Servidor** só existe para testar com um Arborr local.
 
