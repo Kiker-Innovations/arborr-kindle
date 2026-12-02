@@ -369,10 +369,7 @@ function Tour:browserSteps()
         { 3, function() shot("57-busca-resultados") end },
         { 1, function() home() end },
         { 2, function() shot("59-inicio-sequencia") end },
-        { 1, function() choose("^Baixar tudo") end },
-        { 2, function() shot("58-baixar-tudo") end },
-        { 2, function()
-            if top() ~= b() then closeTop() end -- o aviso com tempo pode já ter sumido
+        { 1, function()
             choose("^Música")
             choose("^Fundamentos de Teoria")
         end },
@@ -390,7 +387,7 @@ function Tour:browserSteps()
         end },
         { 2, function() shot("42-sem-wifi-fila") end },
         { 1, function()
-            choose("^Música")
+            choose("^Tecnologia")
             choose("^Grafo de conhecimento")
         end },
         { 3, function() shot("60-grafo-desatualizado") end },
@@ -398,6 +395,35 @@ function Tour:browserSteps()
             home()
             NetworkMgr.isOnline = arborr._real_online
             arborr:syncNow()
+        end },
+        -- Apagar do Kindle (só a cópia local): o conteúdo de um tópico já lido e o grafo de uma pasta.
+        { 4, function()
+            if b() and top() ~= b() then closeTop() end -- o aviso da sincronização pode já ter sumido
+            home()
+            choose("^Música")
+            choose("^Fundamentos de Teoria")
+        end },
+        { 2, function() b():onMenuHold(pick(b(), "^Escalas")) end },
+        { 2, function() shot("63-segurar-topico-apagar") end },
+        { 1, function() pressButton(top(), "^Apagar do Kindle") end },
+        { 2, function() shot("64-apagar-conteudo") end },
+        { 1, function()
+            local box = top()
+            UIManager:close(box)
+            box.ok_callback()
+        end },
+        { 3, function()
+            home()
+            choose("^Tecnologia")
+            b():onMenuHold(pick(b(), "^Grafo de conhecimento"))
+        end },
+        { 1, function() pressButton(top(), "^Apagar do Kindle") end },
+        { 2, function() shot("65-apagar-grafo") end },
+        { 1, function()
+            local box = top()
+            UIManager:close(box)
+            box.ok_callback()
+            home()
         end },
         -- "Continuar lendo": tópico com livro vinculado (o vínculo de verdade está nos prints 10–11,
         -- no roteiro do leitor) reabre o livro no leitor. Por último: o leitor toma a tela.

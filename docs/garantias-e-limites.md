@@ -45,8 +45,14 @@ O que o plugin nunca faz e os limites conhecidos. Instalação no [README](../RE
   Wi-Fi, o grafo avisa "pode estar desatualizado" até ser baixado de novo.
 - **Notas: último a gravar vence.** Uma nota escrita sem Wi-Fi substitui, quando chegar, a que você
   escreveu no web nesse meio-tempo. Limite de 100 mil caracteres por nota.
-- **Busca e "Conecta com" só olham o que está guardado no Kindle** (use "Baixar tudo para ler sem
-  Wi-Fi"). A busca diferencia acento ("musica" não acha "Música").
+- **Só baixa o que você abre.** Tópico nunca aberto no Kindle não lê sem Wi-Fi; não existe "baixar
+  tudo" (de propósito: trilhas inteiras encheriam o armazenamento). Um tópico já lido é atualizado
+  ao abrir, se o Wi-Fi já estiver ligado e a cópia tiver mais de 5 minutos.
+- **Busca e "Conecta com" só olham o que está guardado no Kindle**: títulos das trilhas abertas,
+  conteúdo dos tópicos lidos e grafos das pastas abertas. A busca diferencia acento ("musica" não
+  acha "Música").
+- **"Apagar do Kindle" é por tópico e por grafo de pasta.** A estrutura de uma trilha (poucos KB)
+  fica; desconectar o aparelho apaga tudo o que foi guardado.
 - **A sequência de dias conta em UTC** (igual ao web): perto da meia-noite, o "hoje" pode ser outro.
   Conclusões feitas sem Wi-Fi entram na sequência depois que a fila é enviada.
 - **Ordem de estudo = a do EPUB**: pré-requisito ligado a uma **categoria** (e não a um tópico) não

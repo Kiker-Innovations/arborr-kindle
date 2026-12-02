@@ -471,13 +471,15 @@ test("rotas do navegador: status, excluir, desmarcar e grafo", function()
         ["POST /api/roadmaps/R/nodes/N/status"] = function(_, b) bodies.status = b; return 200, { id = "N" } end,
         ["DELETE /api/roadmaps/R/nodes/N"] = function(_, b) bodies.delete = b; return 200, { ok = true } end,
         ["POST /api/roadmaps/R/resources/X/check"] = function(_, b) bodies.check = b; return 200, { ok = true } end,
-        ["GET /api/roadmaps/R/graph"] = function() return 200, { nodes = {} } end,
+        ["GET /api/roadmaps/R/graph?content=0"] = function() return 200, { nodes = {} } end,
+        ["GET /api/roadmaps/R/nodes/N/content"] = function() return 200, { content = "# Oi" } end,
     }, { device_token = "dt" })
     assert(api:setStatus("R", "N", "done")); eq(bodies.status.status, "done", "status")
     assert(api:deleteNode("R", "N")); eq(bodies.delete, nil, "DELETE sem corpo")
     assert(api:checkResource("R", "X", false)); eq(bodies.check.checked, false, "desmarca")
     assert(api:checkResource("R", "X")); eq(bodies.check.checked, true, "padrão marca")
-    assert(api:graph("R")); eq(calls[#calls], "GET /api/roadmaps/R/graph", "grafo")
+    assert(api:graph("R")); eq(calls[#calls], "GET /api/roadmaps/R/graph?content=0", "estrutura sem markdown")
+    eq(api:topicContent("R", "N").content, "# Oi", "markdown de um tópico, sob demanda")
 end)
 
 test("rotas da 0.5: notas, grafo da pasta e conclusões (ADR 0008)", function()
@@ -510,6 +512,14 @@ test("notas: fila coalesce por tópico, excluir absorve, apply e replay gravam; 
     eq(select(2, Trail.canNotes(g, "A", string.rep("x", Trail.MAX_NOTES + 1))),
         "a nota passou do limite de 100 mil caracteres", "teto")
     eq(select(2, Trail.canNotes(g, "Z", "x")), "o tópico não existe mais", "tópico sumiu")
+end)
+
+test("cache da 0.5 com markdown: vira só estrutura (hasContent) e avisa para regravar", function()
+    local g = { nodes = { { id = "A", content = "# Texto" }, { id = "B", content = "  " }, { id = "G" } } }
+    eq(Trail.stripContent(g), true, "mudou")
+    eq(g.nodes[1].content, nil, "markdown sai"); eq(g.nodes[1].hasContent, true, "tinha conteúdo")
+    eq(g.nodes[2].hasContent, false, "só espaço = sem conteúdo"); eq(g.nodes[3].hasContent, nil, "nó sem campo fica")
+    eq(Trail.stripContent(g), false, "já limpo: não regrava")
 end)
 
 test("ordem de estudo: topológica por prereq, desempate pelo quadro, ciclo no fim", function()
@@ -554,10 +564,11 @@ end)
 
 test("busca: título antes de conteúdo, sem diferença de maiúscula", function()
     local g = sampleGraph()
-    g.nodes[3].content = "fala de Harmonia"
     g.nodes[1].label = "Harmonia básica"
-    local hits = Trail.search(g, "harmonia", string.lower)
+    local baixado = { C = "fala de Harmonia" } -- só o conteúdo dos tópicos já abertos
+    local hits = Trail.search(g, "harmonia", string.lower, function(n) return baixado[n.id] end)
     eq(#hits, 2, "dois tópicos"); eq(hits[1].where, "título", "A pelo título"); eq(hits[2].where, "conteúdo", "C pelo conteúdo")
+    eq(#Trail.search(g, "harmonia", string.lower, function() end), 1, "sem conteúdo baixado, só o título")
 end)
 
 test("sequência: dias seguidos até hoje (UTC), 0 sem conclusão hoje; semana conta tópico uma vez", function()

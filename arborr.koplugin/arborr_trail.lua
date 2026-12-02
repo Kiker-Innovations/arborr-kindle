@@ -164,6 +164,18 @@ function Trail.canCheck(g, res_id, checked)
     return true
 end
 
+--- Trilha guardada pela 0.5 trazia o markdown de todos os tópicos: tira (vira `hasContent`) para o
+--- cache ficar só com a estrutura. `true` = mudou (regravar).
+function Trail.stripContent(g)
+    local changed = false
+    for _, n in ipairs(g.nodes or {}) do
+        if type(n.content) == "string" then
+            n.hasContent, n.content, changed = n.content:find("%S") ~= nil, nil, true
+        end
+    end
+    return changed
+end
+
 --- Teto do `PATCH /:rid/nodes/:id/notes` (`MAX_TOPIC_NOTES` no backend). `#` conta bytes, que
 --- nunca é menos que as unidades UTF-16 do Zod: conferir aqui é igual ou mais estrito.
 Trail.MAX_NOTES = 100000
@@ -351,13 +363,14 @@ function Trail.minutes(m)
 end
 
 --- Busca sem rede numa trilha em cache: tópicos com `needle` no título ou no conteúdo. `lower` é
---- injetado (o KOReader tem `utf8proc`; `string.lower` não baixa "É").
-function Trail.search(g, needle, lower)
+--- injetado (o KOReader tem `utf8proc`; `string.lower` não baixa "É"); `content(n)` devolve o
+--- markdown do tópico se ele foi baixado (o conteúdo vem sob demanda, um tópico por vez).
+function Trail.search(g, needle, lower, content)
     local out = {}
     for _, n in ipairs(Trail.readingOrder(g)) do
         if lower(str(n.label) or ""):find(needle, 1, true) then
             out[#out + 1] = { node = n, where = "título" }
-        elseif lower(str(n.content) or ""):find(needle, 1, true) then
+        elseif lower(content(n) or ""):find(needle, 1, true) then
             out[#out + 1] = { node = n, where = "conteúdo" }
         end
     end
