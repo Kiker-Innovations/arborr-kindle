@@ -90,7 +90,7 @@ local function stateLabel(g, n)
 end
 
 --- Markdown da página do tópico: estado, descrição, conteúdo e checklist.
-local function topicMarkdown(g, n, trail_title)
+local function topicMarkdown(g, n, trail_title, content)
     local out = {}
     local locked = Trail.locked(g)
     local meta = { "**" .. (locked[n.id] and "Travado" or Trail.STATUS[n.status] or "") .. "**" }
@@ -105,7 +105,7 @@ local function topicMarkdown(g, n, trail_title)
     end
     if str(n.description) then out[#out + 1] = "*" .. n.description .. "*" end
     out[#out + 1] = "---"
-    out[#out + 1] = str(n.content) or "Este tópico ainda não tem conteúdo. Escreva no Arborr web."
+    out[#out + 1] = str(content) or "Este tópico ainda não tem conteúdo. Escreva no Arborr web."
     local res = Trail.resources(g, n.id)
     if #res > 0 then
         local lines = { "## Checklist" }
@@ -195,7 +195,7 @@ function Browser:build(level)
     elseif level.kind == "links" then
         return level.name, self:linkItems(idx, level), self:crumbs()
     elseif level.kind == "search" then
-        return level.name, self:searchItems(idx, level.q), "Só trilhas baixadas, sem Wi-Fi"
+        return level.name, self:searchItems(idx, level.q), "Títulos e tópicos já lidos, sem Wi-Fi"
     else
         return level.name, self:trailItems(level), self:crumbs()
     end
@@ -301,7 +301,6 @@ function Browser:homeItems(idx)
             select_enabled = false }
     end
     items[#items + 1] = { text = "Buscar nas trilhas", mandatory = "›", search = true }
-    items[#items + 1] = { text = "Baixar tudo para ler sem Wi-Fi", mandatory = "›", download = true }
     items[#items + 1] = { text = "Atualizar do Arborr", mandatory = "›", refresh = true }
     return items
 end
@@ -561,7 +560,8 @@ function Browser:searchItems(idx, q)
         local g = self.plugin:readTrail(r.id)
         if g then
             local locked = Trail.locked(g)
-            for _, hit in ipairs(Trail.search(g, needle, lower)) do
+            local function content(n) return self.plugin:cachedContent(r.id, n.id) end
+            for _, hit in ipairs(Trail.search(g, needle, lower, content)) do
                 items[#items + 1] = { text = T("%1 — %2", hit.node.label, r.title),
                     mandatory = T("%1 · %2 ›", hit.where, statusText(g, hit.node, locked)),
                     topic = { rid = r.id, nid = hit.node.id } }
@@ -569,8 +569,8 @@ function Browser:searchItems(idx, q)
         end
     end
     if #items == 0 then
-        items[1] = info(T("Nada encontrado para “%1”. A busca olha só as trilhas baixadas — "
-            .. "use “Baixar tudo para ler sem Wi-Fi” no Início.", q))
+        items[1] = info(T("Nada encontrado para “%1”. A busca olha os títulos das trilhas que você abriu "
+            .. "e o conteúdo dos tópicos que você já leu no Kindle.", q))
     end
     return items
 end
@@ -689,8 +689,6 @@ function Browser:onMenuSelect(item)
         self:viewDialog()
     elseif item.search then
         self:askSearch()
-    elseif item.download then
-        self.plugin:downloadAll(function() self:refresh(true) end)
     elseif item.refresh then
         self.plugin:refreshAll(function() self:refresh(true) end)
     elseif item.go then
@@ -704,11 +702,31 @@ function Browser:onMenuHold(item)
     local function close() UIManager:close(dialog) end
     local buttons
     if item.topic then
+        local t = item.topic
         buttons = {
-            { { text = "Abrir", callback = function() close(); self:openTopic(item.topic.rid, item.topic.nid) end } },
-            { { text = "Status / checklist", callback = function() close(); self:stateDialog(item.topic.rid, item.topic.nid) end } },
-            { { text = "Excluir tópico", callback = function() close(); self:confirmDelete(item.topic.rid, item.topic.nid) end } },
+            { { text = "Abrir", callback = function() close(); self:openTopic(t.rid, t.nid) end } },
+            { { text = "Status / checklist", callback = function() close(); self:stateDialog(t.rid, t.nid) end } },
         }
+        if self.plugin:cachedContent(t.rid, t.nid) then
+            table.insert(buttons, { { text = "Apagar do Kindle", callback = function()
+                close()
+                self:confirmForget(T("Apagar do Kindle o conteúdo de “%1”?\n\nSó libera espaço neste aparelho: "
+                    .. "o tópico continua no Arborr e na trilha. Para ler de novo, abra o tópico com Wi-Fi.",
+                    item.text), function() self.plugin:deleteContent(t.rid, t.nid) end)
+            end } })
+        end
+        -- Excluir no Arborr fica por último e separado: é a ação destrutiva de verdade.
+        table.insert(buttons, { { text = "Excluir tópico do Arborr", callback = function()
+            close(); self:confirmDelete(t.rid, t.nid) end } })
+    elseif item.go and item.go.kind == "kg" then
+        local kg = self.plugin:cachedKg(item.go.fid)
+        if not kg or kg.none then return true end
+        buttons = { { { text = "Apagar do Kindle", callback = function()
+            close()
+            self:confirmForget(T("Apagar do Kindle o grafo de conhecimento de “%1”?\n\nSó libera espaço neste "
+                .. "aparelho: o grafo continua no Arborr. Para ver de novo, abra com Wi-Fi.", self.level.name),
+                function() self.plugin:deleteKg(item.go.fid) end)
+        end } } }
     elseif item.edge then
         local e = item.edge
         local first, second = item.from, item.to
@@ -755,10 +773,16 @@ function Browser:openTopic(rid, nid)
     local g = self.plugin:cachedGraph(rid)
     local n = g and Trail.node(g, nid)
     if not n then return notify("Este tópico não existe mais no Arborr.") end
+    -- Markdown sob demanda: só este tópico é baixado (e fica no Kindle até a pessoa apagar).
+    local content = ""
+    if n.hasContent ~= false then
+        content = self.plugin:ensureContent(rid, nid, function() self:openTopic(rid, nid) end)
+        if not content then return end
+    end
     self.plugin:remember(rid, nid)
     local book = self.plugin:bookOfTopic(rid, nid)
     local viewer
-    local text, format = rendered(topicMarkdown(g, n, self:trailTitle(rid)))
+    local text, format = rendered(topicMarkdown(g, n, self:trailTitle(rid), content))
     viewer = TextViewer:new{
         title = n.label,
         text = text,
@@ -907,6 +931,20 @@ function Browser:checklist(rid, nid, viewer)
         end,
     }
     UIManager:show(menu)
+end
+
+--- Apagar só a cópia local (conteúdo de tópico, grafo de pasta): confirma dizendo o que é e que o
+--- Arborr não muda; depois, a lista se redesenha.
+function Browser:confirmForget(text, fn)
+    UIManager:show(ConfirmBox:new{
+        text = text,
+        ok_text = "Apagar do Kindle",
+        ok_callback = function()
+            fn()
+            self:refresh(true)
+            notify("Apagado deste Kindle.", 2)
+        end,
+    })
 end
 
 function Browser:confirmDelete(rid, nid, viewer)

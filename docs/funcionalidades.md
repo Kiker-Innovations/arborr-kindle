@@ -49,8 +49,7 @@ Dá para pôr num gesto: Configurações › Gestos › **Arborr: abrir trilhas*
 
 - **Início**: a sua sequência de dias, "Continuar" (o último tópico que você abriu), "Estudar agora"
   (a recomendação de cada pasta, que vem do grafo de conhecimento dela) e as pastas com quantos
-  tópicos você já concluiu. Depois, **Buscar nas trilhas**, **Baixar tudo para ler sem Wi-Fi** e
-  **Atualizar do Arborr** (manda a fila e baixa pastas e trilhas de novo). O subtítulo diz quando
+  tópicos você já concluiu. Depois, **Buscar nas trilhas** e **Atualizar do Arborr** (manda a fila e baixa pastas e trilhas de novo). O subtítulo diz quando
   foi a última atualização e se há ações esperando rede.
 - **Pasta** → o **Grafo de conhecimento** da pasta (abaixo), subpastas e trilhas, cada uma com
   `concluídos/total · %`.
@@ -157,15 +156,34 @@ falta (a soma das estimativas dos tópicos não concluídos).
 |---|---|
 | <img src="prints/54-trilha-ver.png" alt="Opções de filtro e ordem da trilha" width="260"> | <img src="prints/55-trilha-estudo.png" alt="Trilha em ordem de estudo, numerada" width="260"> |
 
-### Buscar e baixar tudo
+### Só baixa o que você abre — e você apaga quando quiser
 
-**Buscar nas trilhas** (Início) procura a palavra no título e no conteúdo de todas as trilhas
-guardadas no Kindle — funciona sem Wi-Fi. **Baixar tudo para ler sem Wi-Fi** guarda todas as
-trilhas e os grafos de todas as pastas de uma vez, mostrando o progresso ("3 de 8 trilhas").
+Para não encher o armazenamento do Kindle, nada é baixado em lote:
 
-| Buscar | Resultados | Baixar tudo |
+- Abrir uma **trilha** guarda só a estrutura dela (a lista de tópicos, estados, checklist e
+  ligações — poucos KB).
+- O **conteúdo (markdown) de um tópico** é baixado na hora em que você toca nele, e fica guardado
+  para ler de novo sem Wi-Fi. Os outros tópicos da trilha não são baixados.
+- O **grafo de conhecimento** de uma pasta é baixado quando você toca em "Grafo de conhecimento".
+
+Para liberar espaço, **segure** o tópico (ou o item "Grafo de conhecimento" da pasta) e escolha
+**Apagar do Kindle**. O Kindle confirma dizendo o que vai apagar: só a cópia deste aparelho — o
+tópico e o grafo continuam no Arborr, e voltam a ser baixados quando você abrir de novo com Wi-Fi.
+"Apagar do Kindle" só aparece no que está guardado; **Excluir tópico do Arborr** (abaixo) é outra
+coisa e fica por último.
+
+| Segurar o tópico | Apagar o conteúdo | Apagar o grafo da pasta |
 |---|---|---|
-| <img src="prints/56-busca.png" alt="Diálogo de busca" width="260"> | <img src="prints/57-busca-resultados.png" alt="Tópicos encontrados, com trilha e onde achou" width="260"> | <img src="prints/58-baixar-tudo.png" alt="Aviso: trilhas e grafos prontos para ler sem Wi-Fi" width="260"> |
+| <img src="prints/63-segurar-topico-apagar.png" alt="Ações do tópico com Apagar do Kindle" width="260"> | <img src="prints/64-apagar-conteudo.png" alt="Confirmação: apagar do Kindle o conteúdo do tópico" width="260"> | <img src="prints/65-apagar-grafo.png" alt="Confirmação: apagar do Kindle o grafo da pasta" width="260"> |
+
+### Buscar
+
+**Buscar nas trilhas** (Início) procura a palavra nos títulos das trilhas que você já abriu e no
+conteúdo dos tópicos que você já leu no Kindle — funciona sem Wi-Fi.
+
+| Buscar | Resultados |
+|---|---|
+| <img src="prints/56-busca.png" alt="Diálogo de busca" width="260"> | <img src="prints/57-busca-resultados.png" alt="Tópicos encontrados, com trilha e onde achou" width="260"> |
 
 ### Sequência de dias
 
@@ -186,7 +204,8 @@ para desfazer**. Trilhas e pastas só são excluídas no Arborr web.
 
 ### Sem Wi-Fi
 
-Toda trilha que você abriu fica guardada no Kindle: dá para navegar e ler sem rede. Marcar status,
+Toda trilha que você abriu fica guardada no Kindle: dá para navegar sem rede e ler os tópicos que
+você já abriu (tópico nunca aberto pede o Wi-Fi). Marcar status,
 checklist ou excluir sem rede funciona do mesmo jeito — a tela muda na hora e a ação entra numa
 fila, em ordem; o Início avisa "Sem Wi-Fi · N na fila". Ela vai sozinha quando o Wi-Fi já estiver
 ligado (o plugin nunca liga o Wi-Fi), ou em **Sincronizar agora**. Se nesse meio-tempo a trilha

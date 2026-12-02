@@ -16,7 +16,7 @@ no Arborr, o token é apagado.
 local Api = {}
 Api.__index = Api
 
-Api.VERSION = "0.5.0"
+Api.VERSION = "0.6.0"
 Api.DEFAULT_BASE_URL = "https://api.arborr.com.br"
 
 --- Timeouts (s, por bloco / total). Curtos: tudo aqui roda na thread da interface.
@@ -258,7 +258,12 @@ end
 function Api:deleteNode(roadmap_id, node_id)
     return self:call("DELETE", "/api/roadmaps/" .. roadmap_id .. "/nodes/" .. node_id)
 end
-function Api:graph(roadmap_id) return self:call("GET", "/api/roadmaps/" .. roadmap_id .. "/graph") end
+--- Estrutura da trilha SEM o markdown (`hasContent` diz se há): o conteúdo de cada tópico é baixado
+--- só quando ele é aberto (`topicContent`, ADR 0009) — o armazenamento do e-reader agradece.
+function Api:graph(roadmap_id) return self:call("GET", "/api/roadmaps/" .. roadmap_id .. "/graph?content=0") end
+function Api:topicContent(roadmap_id, node_id)
+    return self:call("GET", "/api/roadmaps/" .. roadmap_id .. "/nodes/" .. node_id .. "/content")
+end
 --- ADR 0008: notas do tópico (rota só de notas), grafo de conhecimento da pasta (com `nextSteps` e
 --- `bridges` prontos) e as conclusões de todas as trilhas (sequência de dias).
 function Api:setNotes(roadmap_id, node_id, notes)

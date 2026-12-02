@@ -623,11 +623,79 @@ function Arborr:cachedGraph(rid)
     if not (self._graph and self._graph_id == rid) then
         self._graph_id = rid
         self._graph = Trail.read(self:cacheDir() .. "/trail-" .. safeId(rid) .. ".json", self.api.json.decode)
+        -- Cache da 0.5 com o markdown de todos os tópicos: fica só a estrutura (libera espaço).
+        if self._graph and Trail.stripContent(self._graph) then self:storeGraph(rid, self._graph) end
     end
     return self._graph
 end
 
+-- Markdown de cada tópico: um arquivo por tópico, baixado só quando a pessoa abre o tópico (ADR
+-- 0009) — trilhas inteiras no e-reader encheriam o armazenamento. Apagável por tópico.
+
+function Arborr:contentPath(rid, nid)
+    return self:cacheDir() .. "/conteudo-" .. safeId(rid) .. "-" .. safeId(nid) .. ".md"
+end
+
+--- Markdown já baixado do tópico, ou `nil`.
+function Arborr:cachedContent(rid, nid)
+    local f = io.open(self:contentPath(rid, nid), "rb")
+    if not f then return nil end
+    local text = f:read("*a")
+    f:close()
+    return text
+end
+
+--- Online: baixa o markdown de um tópico. `ok, err`.
+function Arborr:fetchContent(rid, nid)
+    local data, err = self.api:topicContent(rid, nid)
+    if not data then return false, err end
+    local text = type(data.content) == "string" and data.content or ""
+    Trail.write(self:contentPath(rid, nid), text, function(t) return t end)
+    return true
+end
+
+--- Igual ao `ensureGraph`, para o markdown de um tópico: devolve o texto se dá para abrir AGORA
+--- (do disco; rebaixa se velho e o Wi-Fi já está ligado). Sem o arquivo e sem rede, pede o Wi-Fi
+--- (é ação da pessoa) e chama `retry` depois.
+function Arborr:ensureContent(rid, nid, retry)
+    local path = self:contentPath(rid, nid)
+    local text = self:cachedContent(rid, nid)
+    if text then
+        local at = require("libs/libkoreader-lfs").attributes(path, "modification") or 0
+        if NetworkMgr:isOnline() and os.time() - at > GRAPH_STALE then
+            busy("Arborr: atualizando o tópico…", function() self:fetchContent(rid, nid) end)
+            text = self:cachedContent(rid, nid) or text
+        end
+        return text
+    end
+    local function fetch()
+        local ok, err
+        busy("Arborr: baixando o tópico…", function() ok, err = self:fetchContent(rid, nid) end)
+        if not ok then
+            notify("Arborr: não deu para baixar o tópico (" .. tostring(err) .. "). Tente de novo com Wi-Fi.")
+        end
+        return ok
+    end
+    if NetworkMgr:isOnline() then
+        return fetch() and self:cachedContent(rid, nid) or nil
+    end
+    NetworkMgr:runWhenOnline(function()
+        if fetch() and retry then retry() end
+    end)
+end
+
+--- Apagar do Kindle (só o arquivo local; no Arborr nada muda).
+function Arborr:deleteContent(rid, nid)
+    os.remove(self:contentPath(rid, nid))
+end
+
+function Arborr:deleteKg(fid)
+    os.remove(self:cacheDir() .. "/kg-" .. safeId(fid) .. ".json")
+    if self._kg_id == fid then self._kg, self._kg_id = nil, nil end
+end
+
 --- Lê uma trilha do disco SEM trocar a trilha em memória (a busca passa por todas, uma por vez).
+--- Pode ser um cache da 0.5 com o markdown dentro: a busca usa só o que veio de `cachedContent`.
 function Arborr:readTrail(rid)
     return Trail.read(self:cacheDir() .. "/trail-" .. safeId(rid) .. ".json", self.api.json.decode)
 end
@@ -801,37 +869,6 @@ function Arborr:refreshAll(done)
             if ok and self._graph_id then self:fetchGraph(self._graph_id) end
         end)
         if not ok then return notify("Arborr: " .. tostring(err)) end
-        if done then done() end
-    end)
-end
-
---- "Baixar tudo para ler sem Wi-Fi": todas as trilhas e os grafos de todas as pastas, com
---- progresso medido. Uma trilha por vez em memória (cada uma vai para o disco e sai).
-function Arborr:downloadAll(done)
-    NetworkMgr:runWhenOnline(function()
-        local ok, err
-        busy("Arborr: atualizando…", function()
-            self:drainOps()
-            ok, err = self:fetchIndex()
-        end)
-        if not ok then return notify("Arborr: " .. tostring(err)) end
-        local idx = self:index()
-        local trails, folders, failed = idx.roadmaps or {}, idx.folders or {}, 0
-        for i, r in ipairs(trails) do
-            busy(T("Arborr: baixando %1 de %2 trilhas…", i, #trails), function()
-                if not self:fetchGraph(r.id) then failed = failed + 1 end
-            end)
-        end
-        for i, f in ipairs(folders) do
-            busy(T("Arborr: baixando o grafo de %1 de %2 pastas…", i, #folders), function()
-                if not self:fetchKg(f.id) then failed = failed + 1 end
-            end)
-        end
-        if failed > 0 then
-            notify(T("Arborr: %1 item(ns) não baixaram. Tente de novo com Wi-Fi.", failed))
-        else
-            notify(T("Arborr: %1 trilhas e %2 grafos prontos para ler sem Wi-Fi.", #trails, #folders), 4)
-        end
         if done then done() end
     end)
 end

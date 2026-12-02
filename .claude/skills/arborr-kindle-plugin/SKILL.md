@@ -78,10 +78,17 @@ Estado em `DataStorage:getSettingsDir()/arborr.lua` (`LuaSettings`): `cfg` (serv
 (filtro/ordem da trilha).
 Cache do navegador em `settings/arborr/` (JSON, fora do `LuaSettings` — grafo grande e com `null`):
 `index.json` (pastas, trilhas, next-up, `completions` de 60 dias, `fetched_at`),
-`trail-<uuid>.json` (grafo + `_fetched_at`) e `kg-<pasta>.json` (grafo de conhecimento COMPACTADO
+`trail-<uuid>.json` (só a ESTRUTURA: `/graph?content=0`, nós com `hasContent`; cache da 0.5 com
+markdown é limpo por `Trail.stripContent` ao ler), `conteudo-<trilha>-<tópico>.md` (markdown de UM
+tópico, baixado ao abrir — `ensureContent`, rebaixa se > 300 s e já houver rede; ADR 0009) e
+`kg-<pasta>.json` (grafo de conhecimento COMPACTADO
 por `Trail.kgCompact` — até ~410 KB no servidor, ~30 KB aqui; `{ none = true }` = pasta sem grafo,
 404); ids saneados para `[%w-]` antes de virar nome de arquivo. Uma trilha e UM grafo de pasta por
-vez em memória (`_graph`, `_kg`); a busca lê trilha por trilha (`readTrail`) sem trocar a aberta.
+vez em memória (`_graph`, `_kg`); a busca lê trilha por trilha (`readTrail`) sem trocar a aberta e
+só procura conteúdo nos `conteudo-*.md` já baixados. **Nada de baixar em lote** (decisão do produto:
+armazenamento do e-reader): trilha, tópico e grafo só baixam quando a pessoa abre. "Apagar do
+Kindle" (segurar tópico baixado / "Grafo de conhecimento" guardado) remove só o arquivo local,
+com `ConfirmBox` que diz que o Arborr não muda (`deleteContent`, `deleteKg`).
 `clearBrowser` apaga a pasta inteira e zera `_kg`, `files`, `acted_at` e `view`.
 
 ## Login do aparelho
@@ -116,7 +123,8 @@ encerram). O `device_token` NÃO rotaciona e é trocado em `/api/devices/session
 - Entrada: Ferramentas › Arborr › **Abrir trilhas** e a ação de gesto `arborr_open`. Abrir com
   cache = mostra na hora (e atualiza o índice só se `isOnline()`); sem cache = `runWhenOnline` (é
   ação da pessoa). Trilha: cache primeiro; rebaixa se `_fetched_at` > 300 s e já houver rede.
-- Rotas: `GET /api/folders`, `/api/roadmaps`, `/api/folders/next-up`, `/:id/graph`,
+- Rotas: `GET /api/folders`, `/api/roadmaps`, `/api/folders/next-up`,
+  `/:id/graph?content=0` (estrutura), `/:rid/nodes/:id/content` (markdown de um tópico, ao abrir),
   `/api/folders/:id/knowledge-graph` (com `nextSteps` e `bridges` prontos),
   `/api/roadmaps/completions?days=60`; escrita `POST /:rid/nodes/:id/status`,
   `POST /:rid/resources/:id/check` (`checked` true/false), `PATCH /:rid/nodes/:id/notes` (só
@@ -136,8 +144,7 @@ encerram). O `device_token` NÃO rotaciona e é trocado em `/api/devices/session
   `books[h].link.nodeId` + `files[h]`; abre com `filemanagerutil.openFile`; arquivo sumiu = aviso).
 - Trilha: linha de progresso + tempo restante, item "Ver" (`ButtonDialog`; filtro ≠ todos ou
   ordem de estudo = lista plana, numerada na ordem de estudo). Início: sequência de dias (linha de
-  informação), Buscar (`InputDialog` → nível `search`, `utf8proc` para minúsculas), Baixar tudo
-  (`downloadAll`: `busy` "N de M" por trilha e por pasta).
+  informação) e Buscar (`InputDialog` → nível `search`, `utf8proc` para minúsculas).
 - Cabeçalho de seção = item `bold` + `select_enabled = false` (o `onMenuSelect` ignora; o D-pad
   ainda para nele). Sem `dim` em informação: cinza some no e-ink.
 - Igual ao web: tópico COM checklist não tem status manual; travado só volta a `not_started`
@@ -185,7 +192,7 @@ checklist; a mensagem de recusa dele aparece como veio.
   rodada (senão o fim de livro e a sugestão de tópico não aparecem), e devolve "Fundamentos de
   Teoria Musical" (seed) ao estado inicial + recria o "Rascunho" que o roteiro exclui. Fases:
   biblioteca (01–06, 17), leitor (07–11, 18, 21, 22, 30, 44), EPUB da trilha (19, 20, 23, liga com
-  `ARBORR_TOUR_TRAIL`), navegador (30–42, 44–62; `ARBORR_TOUR_ONLY=navegador`, logo depois de parear; 61–62 simulam o
+  `ARBORR_TOUR_TRAIL`), navegador (30–42, 44–57, 59–65; `ARBORR_TOUR_ONLY=navegador`, logo depois de parear; 61–62 simulam o
   vínculo livro↔tópico e abrem o livro, por isso vêm por último; `SIM_W/H/DPI` + `ARBORR_TOUR_TAG`
   = outras telas, 30/32/34/45/46/48/49 — passos novos do subconjunto entram DEPOIS do índice 20); web 14–16, 24–29 e 43
   (`ONLY=navegador TRAIL=/r/<id>`). REGRA (CLAUDE.md §4): toda funcionalidade tem passo no
