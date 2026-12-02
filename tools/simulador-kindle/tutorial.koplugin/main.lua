@@ -37,6 +37,14 @@ local function top()
     return stack[#stack] and stack[#stack].widget
 end
 
+--- Diálogo de texto aberto (o teclado virtual fica POR CIMA dele na pilha).
+local function inputDialog()
+    local stack = UIManager._window_stack
+    for i = #stack, 1, -1 do
+        if stack[i].widget.getInputText then return stack[i].widget end
+    end
+end
+
 --- Fecha o diálogo do topo — nunca a biblioteca/leitor (um aviso com tempo pode já ter sumido).
 local function closeTop()
     local w = top()
@@ -229,12 +237,28 @@ function Tour:readerSteps()
 end
 
 --- Navegador: Início → pasta → trilha → grupo → tópico (markdown) → modo escuro → checklist → status →
---- excluir → sem Wi-Fi. Roda na biblioteca, logo depois de parear (`ARBORR_TOUR_ONLY=navegador`).
+--- excluir → ver/ordem de estudo → notas → grafo da pasta → conceito → conexões → busca → baixar tudo
+--- → sem Wi-Fi (grafo desatualizado). Roda na biblioteca, logo depois de parear (`ARBORR_TOUR_ONLY=navegador`).
 function Tour:browserSteps()
     local arborr = self.ui.arborr
     local NetworkMgr = require("ui/network/manager")
     local function b() return arborr.browser end
     local function choose(pattern) b():onMenuSelect(pick(b(), pattern)) end
+    --- Primeiro item da lista que tem o campo (`concept`, `edge`, `topic`).
+    local function with(field)
+        for _, item in ipairs(b().item_table) do
+            if item[field] then return item end
+        end
+        logger.err("TOUR item com campo não achado", field)
+    end
+    local function home() while #b().levels > 0 do b():onReturn() end end
+    --- Primeiro item cuja coluna da direita casa com `pattern` (ex.: uma ponte entre trilhas).
+    local function withRight(pattern)
+        for _, item in ipairs(b().item_table) do
+            if item.mandatory and item.mandatory:find(pattern) then return item end
+        end
+        logger.err("TOUR item não achado (direita)", pattern)
+    end
     local function pressButton(widget, pattern)
         for _, row in ipairs(widget.buttons or widget.buttons_table or {}) do
             for _, btn in ipairs(row) do
@@ -290,6 +314,68 @@ function Tour:browserSteps()
             box.ok_callback()
         end },
         { 3, function() shot("41-excluido") end },
+        -- Ver: filtro e ordem de estudo (a mesma do EPUB).
+        { 1, function() choose("^Ver:") end },
+        { 2, function() shot("54-trilha-ver") end },
+        { 1, function() pressButton(top(), "Ordem de estudo") end },
+        { 3, function() shot("55-trilha-estudo") end },
+        { 1, function()
+            arborr:setTrailView("order", "board")
+            b():refresh()
+        end },
+        -- Notas do tópico: editor em tela cheia; salvar vai pela fila.
+        { 1, function() choose("^Escalas") end },
+        { 3, function() pressButton(top(), "^Notas") end },
+        { 2, function() inputDialog():setInputText("Revisar os modos gregos antes da aula de quinta.") end },
+        { 2, function() shot("52-notas-editar") end },
+        { 1, function()
+            local d = inputDialog()
+            d.save_callback(d:getInputText())
+            UIManager:close(d)
+            d.close_callback()
+        end },
+        { 3, function()
+            local v = top()
+            pcall(function() (v.scroll_widget or v.scroll_text_w):scrollToRatio(1) end)
+            UIManager:setDirty(v, "ui")
+        end },
+        { 2, function() shot("53-topico-notas") end },
+        -- Grafo de conhecimento da pasta (a de 2 trilhas: tem pontes e "Conecta com"): índice →
+        -- conceito-ponte → por quê → tópico → conexões.
+        { 1, function()
+            closeTop()
+            home()
+            choose("^Tecnologia")
+        end },
+        { 2, function() shot("47-pasta-grafo") end },
+        { 1, function() choose("^Grafo de conhecimento") end },
+        { 4, function() shot("48-grafo-indice") end },
+        { 1, function() b():onMenuSelect(withRight("liga %d trilhas")) end },
+        { 3, function() shot("49-conceito") end },
+        { 1, function() b():onMenuHold(with("edge")) end },
+        { 2, function() shot("50-conceito-porque") end },
+        { 1, function() closeTop() end },
+        { 1, function() b():onMenuSelect(with("topic")) end },
+        { 4, function() pressButton(top(), "^Conexões") end },
+        { 3, function() shot("51-topico-conexoes") end },
+        -- Busca sem rede nas trilhas baixadas.
+        { 1, function()
+            home()
+            choose("^Buscar")
+        end },
+        { 2, function() inputDialog():setInputText("escala") end },
+        { 2, function() shot("56-busca") end },
+        { 1, function() pressButton(inputDialog(), "^Buscar") end },
+        { 3, function() shot("57-busca-resultados") end },
+        { 1, function() home() end },
+        { 2, function() shot("59-inicio-sequencia") end },
+        { 1, function() choose("^Baixar tudo") end },
+        { 2, function() shot("58-baixar-tudo") end },
+        { 2, function()
+            if top() ~= b() then closeTop() end -- o aviso com tempo pode já ter sumido
+            choose("^Música")
+            choose("^Fundamentos de Teoria")
+        end },
         { 1, function()
             -- Sem Wi-Fi: a ação fica na fila, a tela muda na hora e o Início avisa.
             arborr._real_online = NetworkMgr.isOnline
@@ -304,21 +390,51 @@ function Tour:browserSteps()
         end },
         { 2, function() shot("42-sem-wifi-fila") end },
         { 1, function()
+            choose("^Música")
+            choose("^Grafo de conhecimento")
+        end },
+        { 3, function() shot("60-grafo-desatualizado") end },
+        { 1, function()
+            home()
             NetworkMgr.isOnline = arborr._real_online
             arborr:syncNow()
         end },
+        -- "Continuar lendo": tópico com livro vinculado (o vínculo de verdade está nos prints 10–11,
+        -- no roteiro do leitor) reabre o livro no leitor. Por último: o leitor toma a tela.
         { 4, function()
-            closeTop()
-            UIManager:close(b())
+            if b() and top() ~= b() then closeTop() end -- o aviso da sincronização pode já ter sumido
+            if not b() then arborr:openBrowser() end
+            local r = arborr.recent
+            arborr.books["tour-livro"] = { title = "Dom Casmurro", link = { roadmapId = r.rid, nodeId = r.nid } }
+            arborr.files["tour-livro"] = BOOK
+            b():openTopic(r.rid, r.nid)
+        end },
+        { 3, function() shot("61-continuar-lendo") end },
+        { 1, function() pressButton(top(), "^Continuar lendo") end },
+        { 6, function() shot("62-livro-pelo-topico") end },
+        { 1, function()
             writeFile(OUT .. "/done", "ok")
             UIManager:quit()
         end },
     }
     if TAG ~= "" then
-        -- Outro tamanho de tela: só Início, trilha e tópico (responsividade), sem mexer em dados.
+        -- Outro tamanho de tela: Início, trilha, tópico, grafo e conceito (responsividade), sem mexer
+        -- em dados.
         steps = {
             steps[1], steps[2], steps[3], steps[8], steps[9], steps[13], steps[14],
             steps[15], steps[16], steps[17], steps[18], steps[19], steps[20],
+            -- 0.5: índice do grafo (em modo escuro) e página do conceito, sem mexer em dados.
+            { 1, function()
+                closeTop()
+                home()
+                choose("^Tecnologia")
+            end },
+            { 1, function() choose("^Grafo de conhecimento") end },
+            { 3, function() b():onLeftButtonTap() end },
+            { 2, function() shot("48-grafo-indice") end },
+            { 1, function() b():onLeftButtonTap() end },
+            { 1, function() b():onMenuSelect(withRight("liga %d trilhas")) end },
+            { 3, function() shot("49-conceito") end },
             { 1, function()
                 closeTop()
                 UIManager:close(b())
