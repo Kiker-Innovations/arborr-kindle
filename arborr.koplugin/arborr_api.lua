@@ -16,7 +16,7 @@ no Arborr, o token é apagado.
 local Api = {}
 Api.__index = Api
 
-Api.VERSION = "0.2.0"
+Api.VERSION = "0.3.0"
 Api.DEFAULT_BASE_URL = "https://api.arborr.com.br"
 
 --- Timeouts (s, por bloco / total). Curtos: tudo aqui roda na thread da interface.
@@ -245,10 +245,20 @@ function Api:linkBook(book_id, roadmap_id, resource_id)
     return self:call("PUT", "/api/books/" .. book_id .. "/link",
         { link = { roadmapId = roadmap_id, resourceId = resource_id } })
 end
-function Api:checkResource(roadmap_id, resource_id)
+--- `checked` padrão `true` (fim do livro); o navegador também desmarca.
+function Api:checkResource(roadmap_id, resource_id, checked)
     return self:call("POST", "/api/roadmaps/" .. roadmap_id .. "/resources/" .. resource_id .. "/check",
-        { checked = true })
+        { checked = checked ~= false })
 end
+--- Navegador (ADR 0007): status manual (tópico sem checklist) e excluir tópico.
+function Api:setStatus(roadmap_id, node_id, status)
+    return self:call("POST", "/api/roadmaps/" .. roadmap_id .. "/nodes/" .. node_id .. "/status",
+        { status = status })
+end
+function Api:deleteNode(roadmap_id, node_id)
+    return self:call("DELETE", "/api/roadmaps/" .. roadmap_id .. "/nodes/" .. node_id)
+end
+function Api:graph(roadmap_id) return self:call("GET", "/api/roadmaps/" .. roadmap_id .. "/graph") end
 function Api:folders() return self:call("GET", "/api/folders") end
 function Api:nextUp() return self:call("GET", "/api/folders/next-up") end
 function Api:roadmaps() return self:call("GET", "/api/roadmaps") end

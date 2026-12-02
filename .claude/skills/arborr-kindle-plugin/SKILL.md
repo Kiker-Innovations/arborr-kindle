@@ -36,7 +36,20 @@ when_to_use: >-
 6. **`UIManager:unschedule(nil)` é assert** no KOReader em modo debug: crie a tarefa antes de
    desagendar. **`QRMessage` sem `width`/`height` desenha o QR no tamanho nativo** (ilegível):
    sempre passe ~80% do lado menor da tela.
-7. **Sem KPM.** O repositório oficial do KPM recusa plugins de KOReader
+7. **Navegador = widgets nativos.** `Menu`, `TextViewer`, `ButtonDialog`, `ConfirmBox` — eles já
+   paginam (e-ink não rola), respeitam fonte/itens por página da pessoa, andam por tecla/D-pad e
+   refazem o layout ao girar. Estado é TEXTO ("✓ Concluído", "Travado"), nunca só glifo/cor.
+   Estilo do HTML do tópico vai **inline na tag** (`<ol style=…>`): o KOReader embrulha o documento
+   no `<body>` dele e o MuPDF ignora `<style>` fora do `<head>` (achado no simulador).
+8. **Ação do navegador = valida → aplica no cache → fila → envia se `isOnline()`.** As regras
+   (`arborr_trail.lua`) espelham `graph-utils.ts` com as MESMAS mensagens; o servidor revalida. A
+   fila é ORDENADA (checklist é sequencial): status do mesmo tópico coalesce no lugar, excluir
+   absorve o que ia para o tópico. Trilha rebaixada recebe `Trail.replay` da fila. 4xx = sai da
+   fila + motivo na tela + rebaixa a trilha; 404 em delete = já foi (ok).
+9. **Espera = `busy()` (InfoMessage + `forceRePaint`), sem animação.** A REGRA 3 do contexts
+   (indicador animado) é do web: em e-ink, animação é refresh a cada quadro (pisca, gasta bateria).
+   Texto específico do que acontece ("Arborr: baixando a trilha…") e fecha ao terminar.
+10. **Sem KPM.** O repositório oficial do KPM recusa plugins de KOReader
    (KindleModding/repo#4); instalação é por USB ou pelo plugin AppStore (tópico `koreader-plugin`).
    Não abra PR lá.
 
@@ -49,10 +62,16 @@ when_to_use: >-
 | `arborr.koplugin/arborr_api.lua` | HTTP (`socket.http` + `ltn12` + `socketutil`), JSON, troca de token, pareamento | sim (`request`/`json` injetáveis) |
 | `arborr.koplugin/arborr_queue.lua` | fila offline pura: `put`, `batch`, `ack`, `drop`, `pending` | sim |
 | `arborr.koplugin/arborr_update.lua` | atualização sem cabo: `newer`, `fromRelease`, `install` (troca atômica com rollback) | sim (`deps` injetadas) |
+| `arborr.koplugin/arborr_trail.lua` | puro: regras da trilha (`locked`, `blocking`, `boundary`, `derive`, `nextTopic`, `canSetStatus`, `canCheck`, `apply`), fila de ações (`opPut`, `opDone`, `replay`), cache JSON atômico (`write`/`read`), `ago` | sim |
+| `arborr.koplugin/arborr_browser.lua` | navegador: `Menu:extend` com pilha própria de níveis (Início → pasta → trilha → categoria), leitor do tópico (`TextViewer` + markdown → HTML), checklist, status, excluir | só a sintaxe (prints do simulador) |
 
 Estado em `DataStorage:getSettingsDir()/arborr.lua` (`LuaSettings`): `cfg` (servidor, tokens),
 `queue`, `reading` (segundos por livro por dia, 30 dias), `books` (última view do servidor por
-`docHash`: id e vínculo), `synced` (carimbo do último destaque já enfileirado por livro).
+`docHash`: id e vínculo), `synced` (carimbo do último destaque já enfileirado por livro), `ops`
+(ações do navegador ainda não confirmadas, em ordem), `recent` (último tópico aberto).
+Cache do navegador em `settings/arborr/` (JSON, fora do `LuaSettings` — grafo grande e com `null`):
+`index.json` (pastas, trilhas, next-up, `fetched_at`) e `trail-<uuid>.json` (grafo + `_fetched_at`;
+id saneado para `[%w-]` antes de virar nome de arquivo).
 
 ## Login do aparelho
 
@@ -81,6 +100,24 @@ encerram). O `device_token` NÃO rotaciona e é trocado em `/api/devices/session
 - `docHash` = `partial_md5_checksum` do KOReader (o mesmo `document` do KOSync), então plugin e
   "Progress sync" nativo caem no mesmo livro no Arborr.
 
+## Navegador (ADR 0007)
+
+- Entrada: Ferramentas › Arborr › **Abrir trilhas** e a ação de gesto `arborr_open`. Abrir com
+  cache = mostra na hora (e atualiza o índice só se `isOnline()`); sem cache = `runWhenOnline` (é
+  ação da pessoa). Trilha: cache primeiro; rebaixa se `_fetched_at` > 300 s e já houver rede.
+- Rotas: `GET /api/folders`, `/api/roadmaps`, `/api/folders/next-up`, `/:id/graph`; escrita
+  `POST /:rid/nodes/:id/status`, `POST /:rid/resources/:id/check` (`checked` true/false),
+  `DELETE /:rid/nodes/:id`. Todas em `DEVICE_ROUTES`; trilha/pasta nunca são excluídas daqui.
+- Igual ao web: tópico COM checklist não tem status manual; travado só volta a `not_started`
+  (o `/status` do servidor também recusa, por causa da fila offline).
+- "Estudar agora" (next-up) é conceito do grafo de conhecimento — não tem tópico/trilha, então
+  abre a PASTA. "Continuar" (último tópico aberto) e "Próximo" (`Trail.nextTopic`) são locais.
+- `drain()` manda a fila de ações ANTES dos livros; `backgroundSync` roda com qualquer das duas
+  filas não vazia. `Menu:init` (girar a tela) zera `self.paths`: a pilha mora em `levels` e o
+  `paths` só aponta para ela (seta de voltar); `_recreate_func` reabre no mesmo nível.
+- Web: `useFolders`/`useRoadmaps`/`useNodeKindle`/`useCompletions` com `refetchOnWindowFocus`
+  (decisão: só ao focar, sem polling/SSE).
+
 ## Tempo de leitura
 
 Intervalo entre viradas de página (`onPageUpdate`) até 300 s conta; acima disso é aparelho parado.
@@ -108,6 +145,15 @@ checklist; a mensagem de recusa dele aparece como veio.
   do celular; `prints-web.mjs` (Playwright) tira os do Arborr web. Rodar com o Arborr local e conta
   de teste. Cuidado: cada rodada pede 1 código e o limite é 10/15 min por IP. O livro de exemplo
   (`livro.py`, Dom Casmurro, domínio público) sai byte a byte igual — mesmo `docHash` toda vez.
+  `aprovar.py --preparar` zera livros/aparelhos da conta e desmarca o recurso do livro antes de cada
+  rodada (senão o fim de livro e a sugestão de tópico não aparecem), e devolve "Fundamentos de
+  Teoria Musical" (seed) ao estado inicial + recria o "Rascunho" que o roteiro exclui. Fases:
+  biblioteca (01–06, 17), leitor (07–11, 18, 21, 22, 30, 44), EPUB da trilha (19, 20, 23, liga com
+  `ARBORR_TOUR_TRAIL`), navegador (30–42, 44; `ARBORR_TOUR_ONLY=navegador`, logo depois de parear;
+  `SIM_W/H/DPI` + `ARBORR_TOUR_TAG` = outras telas, só 30/32/34); web 14–16, 24–29 e 43
+  (`ONLY=navegador TRAIL=/r/<id>`). REGRA (CLAUDE.md §4): toda funcionalidade tem passo no
+  roteiro + print + seção em `docs/funcionalidades.md`; o `README.md` raiz só tem instalar/parear/
+  configurar com prints e linka `docs/funcionalidades.md`.
   Achou dois bugs que teste puro não pega: QR minúsculo e `unschedule(nil)`.
 - Emulador com tela: KOReader do macOS/Linux, `make install-mac` (põe o repo em
   `extra_plugin_paths`), menu Arborr › Servidor → `http://localhost:3001`. Sem hot reload.

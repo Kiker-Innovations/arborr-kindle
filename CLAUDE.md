@@ -16,6 +16,17 @@ Este repo é **um de cinco**. As regras gerais (REGRAS 1–4, mapa de documenta�
    automático). Só ação do menu usa `runWhenOnline`.
 3. **Nada de segredo no repo.** É público. Só a URL pública da API.
 4. **Documentação é parte da entrega**: `README.md` (para quem usa) + skill `arborr-kindle-plugin`.
+   **Toda funcionalidade tem tutorial com prints do simulador** (`make prints`,
+   `tools/simulador-kindle`) mostrando como acessá-la:
+   - `README.md` (raiz): só o tutorial inicial — instalar, conectar (parear) e configurar — com
+     prints, e links para `docs/`. Todo o resto mora em `docs/*.md` referenciado pelo README:
+     `funcionalidades.md`, `garantias-e-limites.md` (o que nunca faz, limites), `desenvolver.md`
+     (testes, simulador, prints, release).
+   - `docs/funcionalidades.md`: tutorial de cada funcionalidade (plugin e Arborr web), com os prints
+     em `docs/prints/`.
+   - Funcionalidade nova ou alterada = passo novo no roteiro (`tutorial.koplugin` ou
+     `prints-web.mjs`) + print + seção em `docs/funcionalidades.md`, no mesmo commit. Sem print,
+     não está pronta.
 5. **Commit sem `Co-Authored-By`** nem menção a IA.
 6. **Só duas branches: `develop` e `main`.** Sem `feat/*`, `fix/*` nem `hotfix/*` neste repo: o
    trabalho é commitado direto em `develop` (CI roda no push e no PR); release = PR `develop`→`main`

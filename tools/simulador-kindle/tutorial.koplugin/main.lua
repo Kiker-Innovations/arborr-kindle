@@ -11,19 +11,24 @@ if not os.getenv("ARBORR_TOUR") then
     return { disabled = true }
 end
 
+local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local Screen = require("device").screen
 local logger = require("logger")
 
 local OUT = os.getenv("ARBORR_TOUR_OUT") or "/out"
+--- `navegador` = só parear e passear pelo navegador (pastas → tópico), sem a fase do livro.
+local ONLY = os.getenv("ARBORR_TOUR_ONLY")
+--- Sufixo dos prints de outro tamanho de tela (`-basic`, `-pw12`): conferir responsividade.
+local TAG = os.getenv("ARBORR_TOUR_TAG") or ""
 local BOOK = os.getenv("ARBORR_TOUR_BOOK") or "/books/dom-casmurro.epub"
 
 local Tour = WidgetContainer:extend{ name = "arborrtour", is_doc_only = false }
 
 local function shot(name)
     UIManager:forceRePaint()
-    Screen:shot(OUT .. "/" .. name .. ".png")
+    Screen:shot(OUT .. "/" .. name .. TAG .. ".png")
     logger.info("TOUR print", name)
 end
 
@@ -36,6 +41,14 @@ end
 local function closeTop()
     local w = top()
     if w and not w.menu and not w.file_chooser and not w.document then UIManager:close(w) end
+end
+
+--- Item de lista (Menu) cujo texto casa com `pattern`.
+local function pick(menu, pattern)
+    for _, item in ipairs(menu and menu.item_table or {}) do
+        if item.text and item.text:find(pattern) then return item end
+    end
+    logger.err("TOUR item não achado", pattern)
 end
 
 local function writeFile(path, text)
@@ -55,6 +68,7 @@ local function run(steps, i, tries, delay)
         if ok and res == "esperar" and tries < 120 then
             return run(steps, i, tries + 1, 1)
         end
+        if ok and res == "parar" then return end
         run(steps, i + 1)
     end)
 end
@@ -66,9 +80,27 @@ function Tour:init()
 end
 
 function Tour:onReaderReady()
+    if _G.ARBORR_TOUR_TRAIL then
+        _G.ARBORR_TOUR_TRAIL = nil
+        return run(self:trailSteps())
+    end
     if _G.ARBORR_TOUR_READER then return end
     _G.ARBORR_TOUR_READER = true
     run(self:readerSteps())
+end
+
+--- Abre o menu do leitor na aba Ferramentas e entra no item `text` (submenu).
+function Tour:openToolsItem(text)
+    self.ui.menu:onShowMenu(4)
+    local tm = self.ui.menu.menu_container[1]
+    for i, item in ipairs(tm.item_table) do
+        if item.text == text or (item.text_func and item.text_func() == text) then
+            tm:updateItems(math.ceil(i / tm.perpage))
+            tm:onMenuSelect(item)
+            return true
+        end
+    end
+    logger.err("TOUR item não achado", text)
 end
 
 function Tour:librarySteps()
@@ -114,6 +146,10 @@ function Tour:librarySteps()
         end },
         { 4, function()
             closeTop()
+            if ONLY == "navegador" then
+                run(self:browserSteps())
+                return "parar"
+            end
             -- Consulta de verdade a última release no GitHub (o simulador tem internet).
             arborr:updateMenuAction()
         end },
@@ -151,12 +187,154 @@ function Tour:readerSteps()
         { 2, function() shot("10-topico-sugestao") end },
         { 1, function() arborr.topicDialog.buttons[1][1].callback() end },
         { 2, function() shot("11-topico-vinculado") end },
-        { 1, function() closeTop(); arborr:showNextUp() end },
-        { 2, function() shot("12-estudar-agora") end },
-        { 1, function() closeTop(); arborr:showTrails() end },
-        { 2, function() shot("13-baixar-trilha") end },
+        { 1, function() closeTop() end },
+        -- Fim do livro: o KOReader mostra o diálogo dele, o plugin pergunta por cima se conclui o tópico.
+        { 1, function() self.ui:handleEvent(Event:new("EndOfBook")) end },
+        { 2.5, function() shot("21-fim-do-livro") end },
+        { 0.5, function()
+            local box = top()
+            if box and box.ok_callback then
+                UIManager:close(box)
+                box.ok_callback()
+            end
+        end },
+        { 1, function() shot("22-topico-concluido") end },
+        { 3, function()
+            while top() and top() ~= self.ui do UIManager:close(top()) end
+            arborr:openBrowser()
+        end },
+        { 2, function() shot("30-inicio") end },
         { 1, function()
+            local b = arborr.browser
+            b:onMenuSelect(pick(b, "^Sem pasta") or pick(b, "^Literatura"))
+        end },
+        { 2, function()
+            local b = arborr.browser
+            b:onMenuHold(pick(b, "^Literatura"))
+        end },
+        { 1.5, function() shot("44-segurar-trilha") end },
+        { 0.5, function()
+            local dialog = top()
+            UIManager:close(dialog)
+            dialog.buttons[2][1].callback()
+        end },
+        { 0.5, function() shot("18-trilha-baixada") end },
+        { 3, function()
             closeTop()
+            _G.ARBORR_TOUR_TRAIL = true
+            local home = G_reader_settings:readSetting("home_dir")
+            require("apps/reader/readerui"):showReader(home .. "/Arborr/literatura-brasileira-o-realismo.epub")
+        end },
+    }
+end
+
+--- Navegador: Início → pasta → trilha → grupo → tópico (markdown) → checklist → status →
+--- excluir → sem Wi-Fi. Roda na biblioteca, logo depois de parear (`ARBORR_TOUR_ONLY=navegador`).
+function Tour:browserSteps()
+    local arborr = self.ui.arborr
+    local NetworkMgr = require("ui/network/manager")
+    local function b() return arborr.browser end
+    local function choose(pattern) b():onMenuSelect(pick(b(), pattern)) end
+    local function pressButton(widget, pattern)
+        for _, row in ipairs(widget.buttons or widget.buttons_table or {}) do
+            for _, btn in ipairs(row) do
+                if btn.text and btn.text:find(pattern) then return btn.callback() end
+            end
+        end
+        logger.err("TOUR botão não achado", pattern)
+    end
+    local steps = {
+        { 1, function() arborr:openBrowser() end },
+        { 3, function() shot("30-inicio") end },
+        { 1, function() choose("^Música") end },
+        { 2, function() shot("31-pasta") end },
+        { 1, function() b():onMenuHold(pick(b(), "^Fundamentos de Teoria")) end },
+        { 1.5, function() shot("44-segurar-trilha") end },
+        { 1, function() closeTop() end },
+        { 1, function() choose("^Fundamentos de Teoria") end },
+        { 3, function() shot("32-trilha") end },
+        { 1, function() choose("^Ritmo") end },
+        { 2, function() shot("33-grupo") end },
+        { 1, function() b():onReturn() end },
+        { 1, function() choose("^Escalas") end },
+        { 3, function() shot("34-topico") end },
+        { 1, function() pressButton(top(), "^Checklist") end },
+        { 2, function() shot("35-checklist") end },
+        { 1, function()
+            local menu = top()
+            menu:onMenuSelect(menu.item_table[1])
+        end },
+        { 3, function() shot("36-checklist-marcado") end },
+        { 1, function() closeTop() end },
+        { 1, function() closeTop() end },
+        { 1, function() choose("^Formação") end },
+        { 3, function() pressButton(top(), "^Status") end },
+        { 2, function() shot("37-status") end },
+        { 1, function() pressButton(top(), "Em andamento") end },
+        { 3, function() closeTop() end },
+        { 1, function() shot("38-trilha-atualizada") end },
+        { 1, function() b():onMenuHold(pick(b(), "^Rascunho")) end },
+        { 2, function() shot("39-segurar-topico") end },
+        { 1, function() pressButton(top(), "^Excluir") end },
+        { 2, function() shot("40-excluir-confirmar") end },
+        { 1, function()
+            local box = top()
+            UIManager:close(box)
+            box.ok_callback()
+        end },
+        { 3, function() shot("41-excluido") end },
+        { 1, function()
+            -- Sem Wi-Fi: a ação fica na fila, a tela muda na hora e o Início avisa.
+            arborr._real_online = NetworkMgr.isOnline
+            NetworkMgr.isOnline = function() return false end
+            choose("^Formação")
+        end },
+        { 3, function() pressButton(top(), "^Status") end },
+        { 2, function() pressButton(top(), "Concluído") end },
+        { 2, function()
+            closeTop()
+            while #b().levels > 0 do b():onReturn() end
+        end },
+        { 2, function() shot("42-sem-wifi-fila") end },
+        { 1, function()
+            NetworkMgr.isOnline = arborr._real_online
+            arborr:syncNow()
+        end },
+        { 4, function()
+            closeTop()
+            UIManager:close(b())
+            writeFile(OUT .. "/done", "ok")
+            UIManager:quit()
+        end },
+    }
+    if TAG ~= "" then
+        -- Outro tamanho de tela: só Início, trilha e tópico (responsividade), sem mexer em dados.
+        steps = {
+            steps[1], steps[2], steps[3], steps[8], steps[9], steps[13], steps[14],
+            { 1, function()
+                closeTop()
+                UIManager:close(b())
+                writeFile(OUT .. "/done", "ok")
+                UIManager:quit()
+            end },
+        }
+    end
+    return steps
+end
+
+--- O EPUB da trilha aberto no Kindle: os markdowns dos tópicos, um por capítulo.
+function Tour:trailSteps()
+    local _ = require("gettext")
+    return {
+        { 3, function() self.ui:handleEvent(Event:new("GotoPage", 3)) end },
+        { 2, function() shot("19-trilha-epub") end },
+        { 1, function() self.ui:handleEvent(Event:new("ShowToc")) end },
+        { 2, function() shot("20-sumario") end },
+        { 1, function() closeTop() end },
+        { 1, function() self:openToolsItem(_("Progress sync")) end },
+        { 2, function() shot("23-progress-sync") end },
+        { 1, function()
+            self.ui.menu:onCloseReaderMenu()
             writeFile(OUT .. "/done", "ok")
             UIManager:quit()
         end },

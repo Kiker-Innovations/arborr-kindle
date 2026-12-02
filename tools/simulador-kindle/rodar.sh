@@ -7,6 +7,9 @@
 # Uso:
 #   ARBORR_EMAIL=voce@exemplo.com ARBORR_PASSWORD=... tools/simulador-kindle/rodar.sh
 # Variáveis: ARBORR_API (padrão http://127.0.0.1:3101), KOREADER_VERSION (padrão v2026.07.1).
+#   ARBORR_TOUR_ONLY=navegador  só parear + navegador (pastas → tópico → ações), sem a fase do livro.
+#   SIM_W/SIM_H/SIM_DPI + ARBORR_TOUR_TAG  outra tela (ex.: Kindle Basic 600×800 167 ppi, tag
+#   "-basic"): prints com sufixo, só Início/trilha/tópico — conferir responsividade.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,6 +51,7 @@ API_FROM_DOCKER="${API/127.0.0.1/host.docker.internal}"
 API_FROM_DOCKER="${API_FROM_DOCKER/localhost/host.docker.internal}"
 printf 'return {\n    ["cfg"] = { ["base_url"] = "%s" },\n}\n' "$API_FROM_DOCKER" > "$WORK/home/settings/arborr.lua"
 
+python3 "$HERE/aprovar.py" --preparar "$API"
 python3 "$HERE/aprovar.py" "$WORK/out" "$API" &
 APPROVER=$!
 
@@ -59,9 +63,10 @@ docker run --rm \
   -v "$WORK/books":/books \
   -v "$WORK/out":/out \
   -e KO_HOME=/kohome -e ARBORR_TOUR=1 -e LC_ALL=C.UTF-8 \
-  -e SDL_VIDEODRIVER=dummy -e EMULATE_READER_W=1072 -e EMULATE_READER_H=1448 \
-  -e EMULATE_READER_DPI=300 -e EMULATE_BB_TYPE=BB8 \
-  debian:bookworm-slim sh -c 'cp -r /ko /tmp/ko && cd /tmp/ko && timeout 300 ./reader.lua -d' \
+  -e ARBORR_TOUR_ONLY="${ARBORR_TOUR_ONLY:-}" -e ARBORR_TOUR_TAG="${ARBORR_TOUR_TAG:-}" \
+  -e SDL_VIDEODRIVER=dummy -e EMULATE_READER_W="${SIM_W:-1072}" -e EMULATE_READER_H="${SIM_H:-1448}" \
+  -e EMULATE_READER_DPI="${SIM_DPI:-300}" -e EMULATE_BB_TYPE=BB8 \
+  debian:bookworm-slim sh -c 'cp -r /ko /tmp/ko && cd /tmp/ko && timeout 420 ./reader.lua -d' \
   > "$WORK/koreader.log" 2>&1 || true
 
 wait "$APPROVER" || true
