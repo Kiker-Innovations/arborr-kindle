@@ -41,6 +41,10 @@ when_to_use: >-
    refazem o layout ao girar. Estado é TEXTO ("✓ Concluído", "Travado"), nunca só glifo/cor.
    Estilo do HTML do tópico vai **inline na tag** (`<ol style=…>`): o KOReader embrulha o documento
    no `<body>` dele e o MuPDF ignora `<style>` fora do `<head>` (achado no simulador).
+   **Modo claro/escuro = `ToggleNightMode` nativo** (broadcast; o `DeviceListener` da biblioteca/
+   leitor inverte a tela e grava `night_mode`). Nunca cor própria: e-ink é cinza e tudo (HTML do
+   tópico, diálogos) inverte junto. O handler de um widget recebe o evento ANTES do setting mudar:
+   rótulo que depende do modo é recalculado em `nextTick` (achado no simulador).
 8. **Ação do navegador = valida → aplica no cache → fila → envia se `isOnline()`.** As regras
    (`arborr_trail.lua`) espelham `graph-utils.ts` com as MESMAS mensagens; o servidor revalida. A
    fila é ORDENADA (checklist é sequencial): status do mesmo tópico coalesce no lugar, excluir
@@ -110,6 +114,9 @@ encerram). O `device_token` NÃO rotaciona e é trocado em `/api/devices/session
   `DELETE /:rid/nodes/:id`. Todas em `DEVICE_ROUTES`; trilha/pasta nunca são excluídas daqui.
 - Igual ao web: tópico COM checklist não tem status manual; travado só volta a `not_started`
   (o `/status` do servidor também recusa, por causa da fila offline).
+- Título do navegador e do checklist: ícone esquerdo `appbar.contrast` = alterna o modo (1 toque);
+  o X fecha/volta. "Atualizar do Arborr" é o último item do Início. Leitor do tópico: botão
+  `night` ("Modo escuro"/"Modo claro", diz para onde vai), atualizado por `onToggleNightMode`.
 - "Estudar agora" (next-up) é conceito do grafo de conhecimento — não tem tópico/trilha, então
   abre a PASTA. "Continuar" (último tópico aberto) e "Próximo" (`Trail.nextTopic`) são locais.
 - `drain()` manda a fila de ações ANTES dos livros; `backgroundSync` roda com qualquer das duas
@@ -149,7 +156,7 @@ checklist; a mensagem de recusa dele aparece como veio.
   rodada (senão o fim de livro e a sugestão de tópico não aparecem), e devolve "Fundamentos de
   Teoria Musical" (seed) ao estado inicial + recria o "Rascunho" que o roteiro exclui. Fases:
   biblioteca (01–06, 17), leitor (07–11, 18, 21, 22, 30, 44), EPUB da trilha (19, 20, 23, liga com
-  `ARBORR_TOUR_TRAIL`), navegador (30–42, 44; `ARBORR_TOUR_ONLY=navegador`, logo depois de parear;
+  `ARBORR_TOUR_TRAIL`), navegador (30–42, 44–46; `ARBORR_TOUR_ONLY=navegador`, logo depois de parear;
   `SIM_W/H/DPI` + `ARBORR_TOUR_TAG` = outras telas, só 30/32/34); web 14–16, 24–29 e 43
   (`ONLY=navegador TRAIL=/r/<id>`). REGRA (CLAUDE.md §4): toda funcionalidade tem passo no
   roteiro + print + seção em `docs/funcionalidades.md`; o `README.md` raiz só tem instalar/parear/

@@ -708,8 +708,6 @@ function Arborr:freshness()
     return text
 end
 
-function Arborr:pendingActions() return #self.ops end
-
 function Arborr:remember(rid, nid)
     self.recent = { rid = rid, nid = nid }
     self:save()

@@ -228,7 +228,7 @@ function Tour:readerSteps()
     }
 end
 
---- Navegador: Início → pasta → trilha → grupo → tópico (markdown) → checklist → status →
+--- Navegador: Início → pasta → trilha → grupo → tópico (markdown) → modo escuro → checklist → status →
 --- excluir → sem Wi-Fi. Roda na biblioteca, logo depois de parear (`ARBORR_TOUR_ONLY=navegador`).
 function Tour:browserSteps()
     local arborr = self.ui.arborr
@@ -258,6 +258,13 @@ function Tour:browserSteps()
         { 1, function() b():onReturn() end },
         { 1, function() choose("^Escalas") end },
         { 3, function() shot("34-topico") end },
+        -- Modo escuro: ícone ◐ do título da lista e botão no leitor do tópico.
+        { 1, function() closeTop() end },
+        { 1, function() b():onLeftButtonTap() end },
+        { 2, function() shot("45-modo-escuro") end },
+        { 1, function() choose("^Escalas") end },
+        { 3, function() shot("46-topico-escuro") end },
+        { 1, function() pressButton(top(), "^Modo claro") end },
         { 1, function() pressButton(top(), "^Checklist") end },
         { 2, function() shot("35-checklist") end },
         { 1, function()
@@ -311,6 +318,7 @@ function Tour:browserSteps()
         -- Outro tamanho de tela: só Início, trilha e tópico (responsividade), sem mexer em dados.
         steps = {
             steps[1], steps[2], steps[3], steps[8], steps[9], steps[13], steps[14],
+            steps[15], steps[16], steps[17], steps[18], steps[19], steps[20],
             { 1, function()
                 closeTop()
                 UIManager:close(b())
