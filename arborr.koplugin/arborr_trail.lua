@@ -1,6 +1,7 @@
 --[[--
-Trilhas no aparelho: cache em disco, regras do checklist e fila de ações (status, checklist,
-excluir tópico).
+Trilhas no aparelho: cache em disco, regras do checklist, fila de ações (status, checklist,
+notas, excluir tópico), ordem de estudo, sequência de dias, busca e o grafo de conhecimento da pasta
+compactado para o aparelho (só leitura: o estado dos conceitos vem pronto do servidor).
 
 Módulo PURO (sem KOReader, sem rede): recebe e devolve tabelas; o disco entra por `io` e o JSON
 é injetado. É por isso que tem teste (`spec/run.lua`).
@@ -163,12 +164,25 @@ function Trail.canCheck(g, res_id, checked)
     return true
 end
 
+--- Teto do `PATCH /:rid/nodes/:id/notes` (`MAX_TOPIC_NOTES` no backend). `#` conta bytes, que
+--- nunca é menos que as unidades UTF-16 do Zod: conferir aqui é igual ou mais estrito.
+Trail.MAX_NOTES = 100000
+
+function Trail.canNotes(g, nid, notes)
+    if not Trail.node(g, nid) then return false, "o tópico não existe mais" end
+    if #notes > Trail.MAX_NOTES then return false, "a nota passou do limite de 100 mil caracteres" end
+    return true
+end
+
 --- Aplica a ação no grafo em memória (a tela muda na hora; o servidor confirma depois).
---- `op = { kind = "status"|"check"|"delete", rid, nid, id?, status?, checked? }`.
+--- `op = { kind = "status"|"check"|"notes"|"delete", rid, nid, id?, status?, checked?, notes? }`.
 function Trail.apply(g, op)
     if op.kind == "status" then
         local n = Trail.node(g, op.nid)
         if n then n.status = op.status end
+    elseif op.kind == "notes" then
+        local n = Trail.node(g, op.nid)
+        if n then n.notes = op.notes end
     elseif op.kind == "check" then
         for _, r in ipairs(g.resources or {}) do
             if r.id == op.id then r.checked = op.checked end
@@ -203,12 +217,12 @@ end
 -- ---------------------------------------------------------------------------
 
 --- Enfileira na ORDEM: o checklist é sequencial, então "marcar A, marcar B" tem de chegar nessa
---- ordem. Status do mesmo tópico: o último vence (no lugar do anterior). Excluir tópico tira da
---- fila tudo o que ainda iria para ele.
+--- ordem. Status (e notas) do mesmo tópico: o último vence (no lugar do anterior). Excluir tópico
+--- tira da fila tudo o que ainda iria para ele.
 function Trail.opPut(ops, op)
-    if op.kind == "status" then
+    if op.kind == "status" or op.kind == "notes" then
         for i, o in ipairs(ops) do
-            if o.kind == "status" and o.rid == op.rid and o.nid == op.nid then
+            if o.kind == op.kind and o.rid == op.rid and o.nid == op.nid then
                 ops[i] = op
                 return ops
             end
@@ -243,6 +257,280 @@ function Trail.replay(g, ops, rid)
 end
 
 -- ---------------------------------------------------------------------------
+-- Trilha: ordem, filtros, tempo
+-- ---------------------------------------------------------------------------
+
+--- Tópicos na ordem de leitura do quadro (grupos abertos no lugar) — a ordem da lista em árvore.
+function Trail.readingOrder(g)
+    local out = {}
+    local function walk(group_id)
+        for _, n in ipairs(Trail.children(g, group_id)) do
+            if n.type == "group" then walk(n.id) else out[#out + 1] = n end
+        end
+    end
+    walk(nil)
+    return out
+end
+
+--- Ordem de estudo = a do EPUB (`arborr-backend/src/lib/epub.ts` `chapterOrder`): Kahn pelas
+--- arestas `prereq`, desempate pela posição no quadro (orderIndex, y, x); ciclo vai para o fim.
+function Trail.chapterOrder(g)
+    local topics, ids, indeg, nexts = {}, {}, {}, {}
+    for _, n in ipairs(g.nodes or {}) do
+        if n.type ~= "group" then
+            topics[#topics + 1] = n
+            ids[n.id], indeg[n.id] = n, 0
+        end
+    end
+    local function board(a, b)
+        local ka = { tonumber(a.orderIndex) or 0, tonumber(a.posY) or 0, tonumber(a.posX) or 0 }
+        local kb = { tonumber(b.orderIndex) or 0, tonumber(b.posY) or 0, tonumber(b.posX) or 0 }
+        for i = 1, 3 do
+            if ka[i] ~= kb[i] then return ka[i] < kb[i] end
+        end
+        return tostring(a.id) < tostring(b.id) -- table.sort não é estável; o JS é
+    end
+    for _, e in ipairs(g.edges or {}) do
+        if (str(e.kind) or "prereq") == "prereq" and ids[e.sourceId] and ids[e.targetId] then
+            indeg[e.targetId] = indeg[e.targetId] + 1
+            nexts[e.sourceId] = nexts[e.sourceId] or {}
+            table.insert(nexts[e.sourceId], e.targetId)
+        end
+    end
+    local ready, out, placed = {}, {}, {}
+    for _, n in ipairs(topics) do
+        if indeg[n.id] == 0 then ready[#ready + 1] = n end
+    end
+    while #ready > 0 do
+        table.sort(ready, board)
+        local n = table.remove(ready, 1)
+        out[#out + 1], placed[n.id] = n, true
+        for _, t in ipairs(nexts[n.id] or {}) do
+            indeg[t] = indeg[t] - 1
+            if indeg[t] == 0 then ready[#ready + 1] = ids[t] end
+        end
+    end
+    local rest = {}
+    for _, n in ipairs(topics) do
+        if not placed[n.id] then rest[#rest + 1] = n end
+    end
+    table.sort(rest, board)
+    for _, n in ipairs(rest) do out[#out + 1] = n end
+    return out
+end
+
+--- Filtro da lista da trilha: `all`, `pending` (não concluídos), `focus` (pendentes e destravados)
+--- ou `done`.
+function Trail.keep(n, filter, locked)
+    if filter == "pending" then return n.status ~= "done" end
+    if filter == "focus" then return n.status ~= "done" and not locked[n.id] end
+    if filter == "done" then return n.status == "done" end
+    return true
+end
+
+--- Minutos estimados dos tópicos ainda não concluídos (`nil` = nenhum tem estimativa).
+function Trail.remaining(g)
+    local sum, any = 0, false
+    for _, n in ipairs(g.nodes or {}) do
+        local m = tonumber(n.estimateMinutes)
+        if n.type ~= "group" and m then
+            any = true
+            if n.status ~= "done" then sum = sum + m end
+        end
+    end
+    return any and sum or nil
+end
+
+--- "45 min", "2 h", "1 h 30 min".
+function Trail.minutes(m)
+    m = math.floor(tonumber(m) or 0)
+    if m < 60 then return string.format("%d min", m) end
+    local h, r = math.floor(m / 60), m % 60
+    if r == 0 then return string.format("%d h", h) end
+    return string.format("%d h %d min", h, r)
+end
+
+--- Busca sem rede numa trilha em cache: tópicos com `needle` no título ou no conteúdo. `lower` é
+--- injetado (o KOReader tem `utf8proc`; `string.lower` não baixa "É").
+function Trail.search(g, needle, lower)
+    local out = {}
+    for _, n in ipairs(Trail.readingOrder(g)) do
+        if lower(str(n.label) or ""):find(needle, 1, true) then
+            out[#out + 1] = { node = n, where = "título" }
+        elseif lower(str(n.content) or ""):find(needle, 1, true) then
+            out[#out + 1] = { node = n, where = "conteúdo" }
+        end
+    end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- Sequência de dias (espelho de `computeStreak`, graph-utils.ts — dia em UTC, como o web)
+-- ---------------------------------------------------------------------------
+
+--- Dias seguidos com ≥1 conclusão, terminando hoje (sem conclusão hoje = 0).
+function Trail.streak(events, now)
+    local days = {}
+    for _, c in ipairs(events or {}) do
+        if str(c.completedAt) then days[c.completedAt:sub(1, 10)] = true end
+    end
+    local n = 0
+    while days[os.date("!%Y-%m-%d", now - n * 86400)] do n = n + 1 end
+    return n
+end
+
+--- Tópicos concluídos nos últimos 7 dias (o mesmo tópico concluído duas vezes conta uma).
+function Trail.week(events, now)
+    local since, seen, n = os.date("!%Y-%m-%dT%H:%M:%S", now - 7 * 86400), {}, 0
+    for _, c in ipairs(events or {}) do
+        local key = tostring(c.roadmapId) .. ":" .. tostring(c.nodeId)
+        if str(c.completedAt) and c.completedAt >= since and not seen[key] then
+            seen[key], n = true, n + 1
+        end
+    end
+    return n
+end
+
+-- ---------------------------------------------------------------------------
+-- Grafo de conhecimento da pasta (só leitura; status/locked/nextSteps/bridges vêm do servidor)
+-- ---------------------------------------------------------------------------
+
+--- Só o que o aparelho mostra: a view do servidor tem métricas de qualidade, referências, ciclo de
+--- vida e posições que não cabem no e-reader (até ~410 KB no teto; compactado, uns 30 KB).
+function Trail.kgCompact(view)
+    local function list(v) return type(v) == "table" and v or {} end
+    local kg = { generatedAt = str(view.generatedAt), nodes = {}, edges = {}, bridges = {},
+        next = { mode = "leverage", items = {} } }
+    for _, n in ipairs(list(view.nodes)) do
+        local refs = {}
+        for _, r in ipairs(list(n.resolvedRefs)) do
+            refs[#refs + 1] = { roadmapId = str(r.roadmapId), nodeId = str(r.nodeId),
+                roadmapTitle = str(r.roadmapTitle), nodeLabel = str(r.nodeLabel) }
+        end
+        kg.nodes[#kg.nodes + 1] = { id = n.id, label = str(n.label) or n.id, description = str(n.description),
+            status = str(n.status) or "not_started", locked = n.locked == true, hidden = n.hidden == true,
+            note = str(n.note), refs = refs }
+    end
+    for _, e in ipairs(list(view.edges)) do
+        kg.edges[#kg.edges + 1] = { sourceId = e.sourceId, targetId = e.targetId, kind = str(e.kind) or "prereq",
+            reason = str(e.reason), explanation = str(e.explanation) }
+    end
+    local ns = type(view.nextSteps) == "table" and view.nextSteps or {}
+    kg.next.mode = str(ns.mode) or "leverage"
+    for i, it in ipairs(list(ns.items)) do
+        if i > 5 then break end -- MAX_NEXT_STEPS do servidor
+        kg.next.items[i] = { nodeId = it.nodeId, label = str(it.label), reason = str(it.reason),
+            unlocks = #list(it.unlocks), degree = tonumber(it.degree) or 0 }
+    end
+    for _, b in ipairs(list(view.bridges)) do
+        kg.bridges[#kg.bridges + 1] = { conceptId = b.conceptId, reach = tonumber(b.reach) or 0 }
+    end
+    return kg
+end
+
+function Trail.kgNode(kg, id)
+    for _, n in ipairs(kg.nodes or {}) do
+        if n.id == id then return n end
+    end
+end
+
+--- Estado do conceito para a lista: `done`, `locked`, `in_progress` ou `available`.
+function Trail.kgState(n)
+    if n.status == "done" then return "done" end
+    if n.locked then return "locked" end
+    if n.status == "in_progress" then return "in_progress" end
+    return "available"
+end
+
+Trail.KG_STATE = { available = "Disponível", in_progress = "◐ Em andamento", locked = "Travado",
+    done = "✓ Concluído" }
+
+--- Conexões por conceito — conta TODAS as arestas, inclusive de ocultos (igual ao `degreeMap`).
+function Trail.kgDegree(kg)
+    local d = {}
+    for _, e in ipairs(kg.edges or {}) do
+        d[e.sourceId] = (d[e.sourceId] or 0) + 1
+        d[e.targetId] = (d[e.targetId] or 0) + 1
+    end
+    return d
+end
+
+--- Conceitos visíveis agrupados por estado (cada grupo em ordem alfabética) + quantos estão ocultos.
+function Trail.kgByState(kg)
+    local out = { available = {}, in_progress = {}, locked = {}, done = {}, hidden = 0 }
+    for _, n in ipairs(kg.nodes or {}) do
+        if n.hidden then
+            out.hidden = out.hidden + 1
+        else
+            table.insert(out[Trail.kgState(n)], n)
+        end
+    end
+    for _, k in ipairs({ "available", "in_progress", "locked", "done" }) do
+        table.sort(out[k], function(a, b) return a.label < b.label end)
+    end
+    return out
+end
+
+--- Vizinhos visíveis: `needs` (pré-requisitos), `unlocks` (o que ele libera) e `related` (sem repetir
+--- quem já está nas outras duas). Cada item = `{ node, edge }`.
+function Trail.kgNeighbors(kg, cid)
+    local out, seen = { needs = {}, unlocks = {}, related = {} }, { [cid] = true }
+    local function add(list, id, e)
+        local n = Trail.kgNode(kg, id)
+        if n and not n.hidden and not seen[id] then
+            seen[id] = true
+            list[#list + 1] = { node = n, edge = e }
+        end
+    end
+    for _, e in ipairs(kg.edges or {}) do
+        if e.kind == "prereq" and e.targetId == cid then add(out.needs, e.sourceId, e) end
+        if e.kind == "prereq" and e.sourceId == cid then add(out.unlocks, e.targetId, e) end
+    end
+    for _, e in ipairs(kg.edges or {}) do
+        if e.kind ~= "prereq" and e.sourceId == cid then add(out.related, e.targetId, e) end
+        if e.kind ~= "prereq" and e.targetId == cid then add(out.related, e.sourceId, e) end
+    end
+    return out
+end
+
+--- Conceitos visíveis ancorados num tópico da trilha.
+function Trail.kgConceptsOfTopic(kg, rid, nid)
+    local out = {}
+    for _, n in ipairs(kg.nodes or {}) do
+        if not n.hidden then
+            for _, r in ipairs(n.refs or {}) do
+                if r.roadmapId == rid and r.nodeId == nid then
+                    out[#out + 1] = n
+                    break
+                end
+            end
+        end
+    end
+    return out
+end
+
+--- "Conecta com": tópicos de OUTRAS trilhas ligados a este por um conceito vizinho (profundidade 1,
+--- como o `ConnectsWith` do web). Item = `{ ref, concept }`, sem repetir tópico.
+function Trail.kgConnects(kg, rid, nid)
+    local out, seen = {}, {}
+    for _, c in ipairs(Trail.kgConceptsOfTopic(kg, rid, nid)) do
+        local nb = Trail.kgNeighbors(kg, c.id)
+        for _, list in ipairs({ nb.needs, nb.unlocks, nb.related }) do
+            for _, it in ipairs(list) do
+                for _, r in ipairs(it.node.refs or {}) do
+                    local key = tostring(r.roadmapId) .. ":" .. tostring(r.nodeId)
+                    if r.roadmapId ~= rid and not seen[key] then
+                        seen[key] = true
+                        out[#out + 1] = { ref = r, concept = it.node }
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
 -- Cache em disco (JSON). Escrita atômica: `.tmp` + rename.
 -- ---------------------------------------------------------------------------
 
@@ -265,6 +553,16 @@ function Trail.read(path, decode)
     f:close()
     local ok, value = pcall(decode, text)
     if ok and type(value) == "table" then return value end
+end
+
+--- Data ISO do servidor (UTC, `2026-12-01T10:00:00.000Z`) → segundos desde a época. `nil` se não
+--- for uma data.
+function Trail.isoTime(s)
+    local y, m, d, H, M, S = tostring(s):match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
+    if not y then return nil end
+    local t = os.time{ year = y, month = m, day = d, hour = H, min = M, sec = S, isdst = false }
+    local now = os.time()
+    return t + os.difftime(now, os.time(os.date("!*t", now))) -- o os.time leu como hora local
 end
 
 --- "há 5 min", "há 3 h", "há 2 dias" (a pessoa sabe se a tela offline está velha).

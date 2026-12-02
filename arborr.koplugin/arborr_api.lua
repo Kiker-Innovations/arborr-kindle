@@ -16,7 +16,7 @@ no Arborr, o token é apagado.
 local Api = {}
 Api.__index = Api
 
-Api.VERSION = "0.4.0"
+Api.VERSION = "0.5.0"
 Api.DEFAULT_BASE_URL = "https://api.arborr.com.br"
 
 --- Timeouts (s, por bloco / total). Curtos: tudo aqui roda na thread da interface.
@@ -259,6 +259,15 @@ function Api:deleteNode(roadmap_id, node_id)
     return self:call("DELETE", "/api/roadmaps/" .. roadmap_id .. "/nodes/" .. node_id)
 end
 function Api:graph(roadmap_id) return self:call("GET", "/api/roadmaps/" .. roadmap_id .. "/graph") end
+--- ADR 0008: notas do tópico (rota só de notas), grafo de conhecimento da pasta (com `nextSteps` e
+--- `bridges` prontos) e as conclusões de todas as trilhas (sequência de dias).
+function Api:setNotes(roadmap_id, node_id, notes)
+    return self:call("PATCH", "/api/roadmaps/" .. roadmap_id .. "/nodes/" .. node_id .. "/notes", { notes = notes })
+end
+function Api:knowledgeGraph(folder_id) return self:call("GET", "/api/folders/" .. folder_id .. "/knowledge-graph") end
+function Api:completions(days)
+    return self:call("GET", "/api/roadmaps/completions?days=" .. math.floor(tonumber(days) or 60))
+end
 function Api:folders() return self:call("GET", "/api/folders") end
 function Api:nextUp() return self:call("GET", "/api/folders/next-up") end
 function Api:roadmaps() return self:call("GET", "/api/roadmaps") end

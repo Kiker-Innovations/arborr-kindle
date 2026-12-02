@@ -47,13 +47,16 @@ lista paginada (nada de rolar em e-ink), as teclas de virar página passam as p�
 refaz o layout, e o tamanho de letra e "itens por página" são os que você já escolheu no KOReader.
 Dá para pôr num gesto: Configurações › Gestos › **Arborr: abrir trilhas**.
 
-- **Início**: "Continuar" (o último tópico que você abriu), "Estudar agora" (a recomendação de cada
-  pasta, que vem do grafo de conhecimento dela) e as pastas com quantos tópicos você já concluiu.
-  O subtítulo diz quando foi a última atualização e se há ações esperando rede; o último item,
-  **Atualizar do Arborr**, manda a fila e baixa pastas e trilhas de novo.
-- **Pasta** → subpastas e trilhas, cada uma com `concluídos/total · %`.
-- **Trilha** → "Próximo" (o primeiro tópico destravado que falta), as categorias (em negrito, com o
-  progresso delas) e os tópicos. O estado está escrito ao lado: **✓ Concluído**, **◐ Em andamento**,
+- **Início**: a sua sequência de dias, "Continuar" (o último tópico que você abriu), "Estudar agora"
+  (a recomendação de cada pasta, que vem do grafo de conhecimento dela) e as pastas com quantos
+  tópicos você já concluiu. Depois, **Buscar nas trilhas**, **Baixar tudo para ler sem Wi-Fi** e
+  **Atualizar do Arborr** (manda a fila e baixa pastas e trilhas de novo). O subtítulo diz quando
+  foi a última atualização e se há ações esperando rede.
+- **Pasta** → o **Grafo de conhecimento** da pasta (abaixo), subpastas e trilhas, cada uma com
+  `concluídos/total · %`.
+- **Trilha** → o progresso com o tempo que falta, **Ver** (filtro e ordem, abaixo), "Próximo" (o
+  primeiro tópico destravado que falta), as categorias (em negrito, com o progresso delas) e os
+  tópicos. O estado está escrito ao lado: **✓ Concluído**, **◐ Em andamento**,
   **○ Não iniciado** ou **Travado** (falta um pré-requisito) — nunca só um símbolo.
 - **Voltar**: a seta no canto de baixo, a tecla Voltar, ou o X do título (sobe um nível; no Início,
   fecha). O ◐ do título liga e desliga o modo escuro (abaixo).
@@ -99,6 +102,78 @@ No rodapé do tópico, o primeiro botão depende do tópico — igual ao Arborr 
 
 Concluir um tópico destrava os que dependiam dele na hora — e conta na sua sequência de estudo.
 
+### Grafo de conhecimento da pasta
+
+O grafo que o Arborr web gera para a pasta vira páginas ligadas no Kindle — sem desenho: cada
+conceito é uma página, e cada ligação é um item que você toca para seguir. Na pasta, o primeiro
+item é **Grafo de conhecimento**, com quantos conceitos ele tem e quando foi gerado (ou "não
+gerado": aí o Kindle diz para gerar no Arborr web — falta de Wi-Fi nunca aparece como "sem grafo").
+
+- **Índice**: **Estudar agora** (os próximos passos, com o motivo — "Concluir isto libera 1
+  conceito"), **Pontes entre trilhas** (conceitos que ligam duas ou mais trilhas) e todos os
+  conceitos por estado: disponíveis, em andamento, travados e concluídos, cada um com quantas
+  conexões tem. Conceitos ocultos no web não aparecem (o índice diz quantos são).
+- **Conceito**: o estado na primeira linha (travado diz o que falta), a descrição e a sua nota,
+  **Está nas trilhas** (toque abre o tópico), **Depende de**, **Libera** e **Relacionado**, cada um
+  com o motivo da ligação. Tocar num conceito abre a página dele — o subtítulo mostra o caminho e
+  Voltar refaz o caminho. **Segure** uma ligação para ler a explicação completa ("Por quê?").
+- **Estudar agora** do Início abre direto o tópico do conceito (ou a página do conceito, se ele está
+  em mais de um tópico).
+- O estado dos conceitos é calculado pelo Arborr. Depois de marcar algo no Kindle, o grafo é
+  baixado de novo assim que houver Wi-Fi; sem Wi-Fi, o subtítulo avisa **"pode estar
+  desatualizado"**. Curadoria (fixar, esconder, editar ligações) e gerar o grafo são só no web.
+
+| Pasta | Índice do grafo | Conceito | Por quê? |
+|---|---|---|---|
+| <img src="prints/47-pasta-grafo.png" alt="Pasta com o item Grafo de conhecimento" width="220"> | <img src="prints/48-grafo-indice.png" alt="Índice: estudar agora, pontes e conceitos por estado" width="220"> | <img src="prints/49-conceito.png" alt="Conceito: estado, trilhas, depende de, libera, relacionado" width="220"> | <img src="prints/50-conceito-porque.png" alt="Explicação de uma ligação" width="220"> |
+
+### Conexões, notas e "Continuar lendo" no tópico
+
+O tópico mostra no topo o estado, a **estimativa** e a **prioridade** por extenso, e no fim as
+**suas notas**. Embaixo, três botões novos:
+
+- **Conexões** → do que ele depende, o que ele libera e os sugeridos (as ligações da trilha), os
+  **conceitos** do grafo da pasta ligados a ele e **Conecta com**: tópicos de outras trilhas ligados
+  por esses conceitos. (O grafo da pasta precisa ter sido aberto ou baixado uma vez.)
+- **Notas** → editor em tela cheia. Salvar funciona sem Wi-Fi: a nota entra na fila e vai para o
+  Arborr quando houver rede. Só as notas do tópico são editadas daqui; título e conteúdo, só no web.
+- **Continuar lendo** (aparece quando um livro deste Kindle está ligado ao tópico) → abre o livro no
+  leitor, onde você parou. Se o arquivo não está mais no aparelho, o Kindle diz qual era e onde
+  estava.
+
+| Conexões | Editar notas | Tópico com notas | Continuar lendo | Livro aberto |
+|---|---|---|---|---|
+| <img src="prints/51-topico-conexoes.png" alt="Conexões: depende de, libera, conceitos e conecta com" width="180"> | <img src="prints/52-notas-editar.png" alt="Editor de notas em tela cheia" width="180"> | <img src="prints/53-topico-notas.png" alt="Fim do tópico com Suas notas" width="180"> | <img src="prints/61-continuar-lendo.png" alt="Tópico com estimativa, prioridade e o botão Continuar lendo" width="180"> | <img src="prints/62-livro-pelo-topico.png" alt="O livro aberto no leitor" width="180"> |
+
+### Ver a trilha: filtro e ordem de estudo
+
+Na trilha, o item **Ver** escolhe o que aparece — **Todos**, **Pendentes**, **Modo foco** (só os
+pendentes que já estão destravados) ou **Concluídos** — e a ordem: a **do quadro** (a do web, com
+as categorias) ou a **de estudo** (pelos pré-requisitos, a mesma do EPUB, numerada). A escolha
+fica guardada para as próximas vezes. A primeira linha da trilha mostra o progresso e quanto tempo
+falta (a soma das estimativas dos tópicos não concluídos).
+
+| Ver | Ordem de estudo |
+|---|---|
+| <img src="prints/54-trilha-ver.png" alt="Opções de filtro e ordem da trilha" width="260"> | <img src="prints/55-trilha-estudo.png" alt="Trilha em ordem de estudo, numerada" width="260"> |
+
+### Buscar e baixar tudo
+
+**Buscar nas trilhas** (Início) procura a palavra no título e no conteúdo de todas as trilhas
+guardadas no Kindle — funciona sem Wi-Fi. **Baixar tudo para ler sem Wi-Fi** guarda todas as
+trilhas e os grafos de todas as pastas de uma vez, mostrando o progresso ("3 de 8 trilhas").
+
+| Buscar | Resultados | Baixar tudo |
+|---|---|---|
+| <img src="prints/56-busca.png" alt="Diálogo de busca" width="260"> | <img src="prints/57-busca-resultados.png" alt="Tópicos encontrados, com trilha e onde achou" width="260"> | <img src="prints/58-baixar-tudo.png" alt="Aviso: trilhas e grafos prontos para ler sem Wi-Fi" width="260"> |
+
+### Sequência de dias
+
+O Início mostra quantos dias seguidos você concluiu pelo menos um tópico (em qualquer trilha) e
+quantos tópicos concluiu nos últimos 7 dias. Atualiza quando o Início atualiza com Wi-Fi.
+
+<img src="prints/59-inicio-sequencia.png" alt="Início com a sequência de dias" width="300">
+
 ### Excluir um tópico
 
 Segure o dedo num tópico (ou use **Excluir tópico** dentro dele). O Kindle pede confirmação, com o
@@ -116,9 +191,15 @@ checklist ou excluir sem rede funciona do mesmo jeito — a tela muda na hora e 
 fila, em ordem; o Início avisa "Sem Wi-Fi · N na fila". Ela vai sozinha quando o Wi-Fi já estiver
 ligado (o plugin nunca liga o Wi-Fi), ou em **Sincronizar agora**. Se nesse meio-tempo a trilha
 mudou no web e a ação não vale mais (ex.: um pré-requisito foi desmarcado), o Arborr recusa, o
-Kindle mostra o motivo e baixa a trilha de novo.
+Kindle mostra o motivo e baixa a trilha de novo. Uma nota recusada aparece inteira na mensagem,
+para você não perder o texto.
 
-<img src="prints/42-sem-wifi-fila.png" alt="Início sem Wi-Fi com 1 ação na fila" width="300">
+O grafo da pasta também fica guardado; depois de uma ação sem Wi-Fi, ele avisa que pode estar
+desatualizado até a próxima sincronização.
+
+| Fila sem Wi-Fi | Grafo desatualizado |
+|---|---|
+| <img src="prints/42-sem-wifi-fila.png" alt="Início sem Wi-Fi com 1 ação na fila" width="300"> | <img src="prints/60-grafo-desatualizado.png" alt="Grafo sem Wi-Fi: pode estar desatualizado" width="300"> |
 
 ### No Arborr web
 
@@ -146,6 +227,10 @@ Scribe. Abaixo, as mesmas telas num Kindle Basic (600×800, 167 ppi) e num Paper
 | Basic — Início | Basic — Tópico | Paperwhite 12 — Trilha | Paperwhite 12 — Tópico |
 |---|---|---|---|
 | <img src="prints/30-inicio-basic.png" alt="Início no Kindle Basic" width="200"> | <img src="prints/34-topico-basic.png" alt="Tópico no Kindle Basic" width="200"> | <img src="prints/32-trilha-pw12.png" alt="Trilha no Paperwhite 12" width="220"> | <img src="prints/34-topico-pw12.png" alt="Tópico no Paperwhite 12" width="220"> |
+
+| Basic — Conceito | Paperwhite 12 — Grafo em modo escuro |
+|---|---|
+| <img src="prints/49-conceito-basic.png" alt="Página do conceito no Kindle Basic" width="200"> | <img src="prints/48-grafo-indice-pw12.png" alt="Índice do grafo em modo escuro no Paperwhite 12" width="220"> |
 
 ### Ler os markdowns da trilha no Kindle
 

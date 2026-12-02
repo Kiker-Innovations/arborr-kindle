@@ -5,7 +5,9 @@ Arborr para KOReader: o e-reader alimenta a trilha de estudos.
 - Manda destaques, notas, progresso e tempo de leitura do livro aberto (fila offline).
 - Mostra o tópico da trilha ligado ao livro; no fim do livro, oferece concluir o tópico.
 - Navegador (`arborr_browser.lua`): Início → pastas → trilhas → tópicos → conteúdo markdown, com
-  status, checklist e excluir tópico; tudo lido do cache (funciona sem Wi-Fi) e as ações em fila.
+  status, checklist, notas e excluir tópico; grafo de conhecimento da pasta como páginas ligadas
+  (só leitura); busca, ordem de estudo e sequência de dias. Tudo lido do cache (funciona sem Wi-Fi)
+  e as ações em fila.
 - Download da trilha em EPUB.
 
 Nunca liga o Wi-Fi sozinho: em segundo plano só sincroniza se já houver rede (fechar o livro,
@@ -62,6 +64,9 @@ function Arborr:init()
     -- Ações do navegador ainda não confirmadas pelo servidor (status, checklist, excluir), em ordem.
     self.ops = self.store:readSetting("ops") or {}
     self.recent = self.store:readSetting("recent")
+    -- Caminho do arquivo de cada livro aberto aqui (por docHash), para "Continuar lendo" a partir do
+    -- tópico. À parte de `books` porque o `drain` sobrescreve `books[hash]` com a view do servidor.
+    self.files = self.store:readSetting("files") or {}
     self.api = Api.new{ cfg = self.cfg, save = function() self:save() end }
     self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
@@ -76,6 +81,7 @@ function Arborr:save()
     self.store:saveSetting("known", self.known)
     self.store:saveSetting("ops", self.ops)
     self.store:saveSetting("recent", self.recent)
+    self.store:saveSetting("files", self.files)
     self.store:flush()
 end
 
@@ -314,6 +320,11 @@ end
 function Arborr:onReaderReady()
     self.doc_hash = self:docHash()
     self.last_activity = os.time()
+    local file = self.ui.document and self.ui.document.file
+    if self.doc_hash and file and self.files[self.doc_hash] ~= file then
+        self.files[self.doc_hash] = file
+        self:save()
+    end
     -- Atualiza o vínculo do livro (para o menu e o fim do livro) se já houver rede.
     UIManager:scheduleIn(3, function()
         if self.doc_hash and self.api:isPaired() and NetworkMgr:isOnline() then
@@ -595,8 +606,9 @@ end
 function Arborr:clearBrowser()
     local dir = DataStorage:getSettingsDir() .. "/arborr"
     if util.pathExists(dir) then require("ffi/util").purgeDir(dir) end
-    self._index, self._graph, self._graph_id = nil, nil, nil
-    self.ops, self.recent = {}, nil
+    self._index, self._graph, self._graph_id, self._kg, self._kg_id = nil, nil, nil, nil, nil
+    self.ops, self.recent, self.files = {}, nil, {}
+    self.cfg.acted_at, self.cfg.view = nil, nil
     self:save()
 end
 
@@ -615,9 +627,102 @@ function Arborr:cachedGraph(rid)
     return self._graph
 end
 
+--- Lê uma trilha do disco SEM trocar a trilha em memória (a busca passa por todas, uma por vez).
+function Arborr:readTrail(rid)
+    return Trail.read(self:cacheDir() .. "/trail-" .. safeId(rid) .. ".json", self.api.json.decode)
+end
+
+--- Como a lista da trilha aparece (filtro e ordem), lembrado entre aberturas — vale para todas.
+function Arborr:trailView()
+    local v = type(self.cfg.view) == "table" and self.cfg.view or {}
+    return { filter = v.filter or "all", order = v.order or "board" }
+end
+
+function Arborr:setTrailView(key, value)
+    local v = self:trailView()
+    v[key] = value
+    self.cfg.view = v
+    self:save()
+end
+
 function Arborr:storeGraph(rid, g)
     self._graph_id, self._graph = rid, g
     Trail.write(self:cacheDir() .. "/trail-" .. safeId(rid) .. ".json", g, self.api.json.encode)
+end
+
+-- Grafo de conhecimento da pasta: um por vez em memória, compactado no disco (`kg-<pasta>.json`).
+-- Pasta sem grafo (404) também vai para o cache, como `{ none = true }`: sem rede, a tela ainda
+-- sabe dizer "gere no Arborr web" — e falha de rede nunca vira "sem grafo".
+
+local NO_KG = "Esta pasta ainda não tem grafo de conhecimento. Gere no Arborr web, na página da pasta."
+
+function Arborr:cachedKg(fid)
+    if not (self._kg and self._kg_id == fid) then
+        self._kg_id = fid
+        self._kg = Trail.read(self:cacheDir() .. "/kg-" .. safeId(fid) .. ".json", self.api.json.decode)
+    end
+    return self._kg
+end
+
+--- Online: baixa e compacta o grafo da pasta. `ok, err`.
+function Arborr:fetchKg(fid)
+    local view, err, code = self.api:knowledgeGraph(fid)
+    local kg
+    if code == 404 then
+        kg = { none = true }
+    elseif not view then
+        return false, err
+    else
+        kg = Trail.kgCompact(view)
+    end
+    kg._fetched_at = os.time()
+    self._kg_id, self._kg = fid, kg
+    Trail.write(self:cacheDir() .. "/kg-" .. safeId(fid) .. ".json", kg, self.api.json.encode)
+    return true
+end
+
+--- O estado dos conceitos é derivado no servidor (nunca recalculado aqui): ação num tópico feita
+--- depois do download, ou ainda na fila, deixa o grafo em cache possivelmente velho.
+function Arborr:kgOutdated(kg)
+    return #self.ops > 0 or (tonumber(kg._fetched_at) or 0) < (tonumber(self.cfg.acted_at) or 0)
+end
+
+--- Igual ao `ensureGraph`, para o grafo da pasta. Devolve se dá para abrir AGORA.
+function Arborr:ensureKg(fid, retry)
+    local kg = self:cachedKg(fid)
+    if kg then
+        local old = os.time() - (tonumber(kg._fetched_at) or 0) > GRAPH_STALE
+        if NetworkMgr:isOnline() and (old or self:kgOutdated(kg)) then
+            busy("Arborr: atualizando o grafo…", function()
+                self:drainOps()
+                self:fetchKg(fid)
+            end)
+            kg = self:cachedKg(fid)
+        end
+        if kg.none then
+            notify(NO_KG)
+            return false
+        end
+        return true
+    end
+    local function fetch()
+        local ok, err
+        busy("Arborr: baixando o grafo…", function() ok, err = self:fetchKg(fid) end)
+        if not ok then
+            notify("Arborr: não deu para baixar o grafo (" .. tostring(err) .. "). Tente de novo com Wi-Fi.")
+            return false
+        end
+        if self._kg.none then
+            notify(NO_KG)
+            return false
+        end
+        return true
+    end
+    if NetworkMgr:isOnline() then return fetch() end
+    NetworkMgr:runWhenOnline(function()
+        if fetch() and retry then retry() end
+    end)
+    return false
 end
 
 --- Online: baixa pastas, trilhas e "estudar agora". `ok, err`.
@@ -628,9 +733,11 @@ function Arborr:fetchIndex()
     if not roadmaps then return false, rerr end
     -- A recomendação depende do grafo de conhecimento de cada pasta: sem ela, a tela segue.
     local next_up = self.api:nextUp()
+    -- Sequência de dias (ADR 0008): servidor antigo responde 403 e a linha só não aparece.
+    local completions = self.api:completions(60)
     local old = self:index() or {}
     self._index = { folders = folders, roadmaps = roadmaps, next_up = next_up or old.next_up or {},
-        fetched_at = os.time() }
+        completions = completions or old.completions, fetched_at = os.time() }
     Trail.write(self:cacheDir() .. "/index.json", self._index, self.api.json.encode)
     return true
 end
@@ -698,6 +805,65 @@ function Arborr:refreshAll(done)
     end)
 end
 
+--- "Baixar tudo para ler sem Wi-Fi": todas as trilhas e os grafos de todas as pastas, com
+--- progresso medido. Uma trilha por vez em memória (cada uma vai para o disco e sai).
+function Arborr:downloadAll(done)
+    NetworkMgr:runWhenOnline(function()
+        local ok, err
+        busy("Arborr: atualizando…", function()
+            self:drainOps()
+            ok, err = self:fetchIndex()
+        end)
+        if not ok then return notify("Arborr: " .. tostring(err)) end
+        local idx = self:index()
+        local trails, folders, failed = idx.roadmaps or {}, idx.folders or {}, 0
+        for i, r in ipairs(trails) do
+            busy(T("Arborr: baixando %1 de %2 trilhas…", i, #trails), function()
+                if not self:fetchGraph(r.id) then failed = failed + 1 end
+            end)
+        end
+        for i, f in ipairs(folders) do
+            busy(T("Arborr: baixando o grafo de %1 de %2 pastas…", i, #folders), function()
+                if not self:fetchKg(f.id) then failed = failed + 1 end
+            end)
+        end
+        if failed > 0 then
+            notify(T("Arborr: %1 item(ns) não baixaram. Tente de novo com Wi-Fi.", failed))
+        else
+            notify(T("Arborr: %1 trilhas e %2 grafos prontos para ler sem Wi-Fi.", #trails, #folders), 4)
+        end
+        if done then done() end
+    end)
+end
+
+--- Livro deste aparelho vinculado ao tópico (recurso "livro" ligado pelo plugin ou pelo web).
+--- `{ title, path? }` — `path` nil = o livro nunca foi aberto aqui desde a 0.5.
+function Arborr:bookOfTopic(rid, nid)
+    for hash, b in pairs(self.books) do
+        local link = type(b) == "table" and b.link
+        if type(link) == "table" and link.roadmapId == rid and link.nodeId == nid then
+            return { title = b.title or "Livro", path = self.files[hash] }
+        end
+    end
+end
+
+--- Abre o livro no leitor (troca de documento se já houver um aberto).
+function Arborr:openBook(book)
+    if not book.path then
+        return notify(T("“%1”: abra o livro uma vez pela biblioteca para o Arborr lembrar onde ele está.",
+            book.title))
+    end
+    if not util.fileExists(book.path) then
+        return notify(T("“%1” não está mais neste aparelho:\n%2\n\nCopie o arquivo de novo e abra pela biblioteca.",
+            book.title, book.path))
+    end
+    if self.browser then UIManager:close(self.browser) end
+    -- `openFile` (KOReader ≥ 2024) troca de documento no leitor ou abre da biblioteca.
+    local ok, fmu = pcall(require, "apps/filemanager/filemanagerutil")
+    if ok and fmu.openFile then return fmu.openFile(self.ui, book.path) end
+    require("apps/reader/readerui"):showReader(book.path)
+end
+
 function Arborr:freshness()
     local idx = self:index()
     if not idx then return "" end
@@ -734,6 +900,8 @@ function Arborr:act(op)
         ok, why = Trail.canSetStatus(g, op.nid, op.status)
     elseif op.kind == "check" then
         ok, why = Trail.canCheck(g, op.id, op.checked)
+    elseif op.kind == "notes" then
+        ok, why = Trail.canNotes(g, op.nid, op.notes)
     else
         ok, why = Trail.node(g, op.nid) ~= nil, "o tópico não existe mais"
     end
@@ -744,6 +912,9 @@ function Arborr:act(op)
     Trail.apply(g, op)
     self:storeGraph(op.rid, g)
     Trail.opPut(self.ops, op)
+    -- ponytail: marca global — qualquer ação deixa TODO grafo de pasta "possivelmente velho". Basta:
+    -- rebaixar um grafo custa uma requisição, e saber a pasta de cada trilha não vale o código.
+    if op.kind ~= "notes" then self.cfg.acted_at = os.time() end
     self:save()
     if NetworkMgr:isOnline() then
         local rejected
@@ -758,6 +929,7 @@ end
 local function sendOp(api, op)
     if op.kind == "status" then return api:setStatus(op.rid, op.nid, op.status) end
     if op.kind == "check" then return api:checkResource(op.rid, op.id, op.checked) end
+    if op.kind == "notes" then return api:setNotes(op.rid, op.nid, op.notes) end
     return api:deleteNode(op.rid, op.nid)
 end
 
@@ -775,7 +947,10 @@ function Arborr:drainOps()
         elseif code and code >= 400 and code < 500 and code ~= 401 and code ~= 429 then
             logger.warn("Arborr: ação recusada:", op.kind, code, err)
             Trail.opDone(self.ops, op)
-            rejected[#rejected + 1] = tostring(err)
+            -- Nota recusada sai da fila: o texto vai na mensagem para a pessoa não perdê-lo.
+            rejected[#rejected + 1] = op.kind == "notes"
+                and T("%1. A nota não foi salva:\n%2", tostring(err), op.notes:sub(1, 500))
+                or tostring(err)
             stale[op.rid] = true
         else
             self:save()

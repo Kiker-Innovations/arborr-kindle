@@ -480,6 +480,156 @@ test("rotas do navegador: status, excluir, desmarcar e grafo", function()
     assert(api:graph("R")); eq(calls[#calls], "GET /api/roadmaps/R/graph", "grafo")
 end)
 
+test("rotas da 0.5: notas, grafo da pasta e conclusões (ADR 0008)", function()
+    local bodies = {}
+    local api, calls = client({
+        ["POST /api/devices/session"] = function() return 200, { accessToken = "jwt", expiresIn = 900 } end,
+        ["PATCH /api/roadmaps/R/nodes/N/notes"] = function(_, b) bodies.notes = b; return 200, { id = "N" } end,
+        ["GET /api/folders/F/knowledge-graph"] = function() return 200, { nodes = {} } end,
+        ["GET /api/roadmaps/completions?days=30"] = function() return 200, {} end,
+        ["GET /api/folders/SEM/knowledge-graph"] = function() return 404, { error = "not found" } end,
+    }, { device_token = "dt" })
+    assert(api:setNotes("R", "N", "")); eq(bodies.notes.notes, "", "nota vazia apaga")
+    assert(api:knowledgeGraph("F")); eq(calls[#calls], "GET /api/folders/F/knowledge-graph", "grafo")
+    assert(api:completions(30)); eq(calls[#calls], "GET /api/roadmaps/completions?days=30", "conclusões")
+    local data, _, code = api:knowledgeGraph("SEM")
+    eq(data, nil, "pasta sem grafo"); eq(code, 404, "404 chega para virar 'sem grafo'")
+end)
+
+test("notas: fila coalesce por tópico, excluir absorve, apply e replay gravam; limite de tamanho", function()
+    local g, ops = sampleGraph(), {}
+    Trail.opPut(ops, { kind = "notes", rid = "R", nid = "A", notes = "um" })
+    Trail.opPut(ops, { kind = "status", rid = "R", nid = "A", status = "done" })
+    Trail.opPut(ops, { kind = "notes", rid = "R", nid = "A", notes = "dois" })
+    eq(#ops, 2, "nota do mesmo tópico no lugar"); eq(ops[1].notes, "dois", "última nota vence")
+    Trail.replay(g, ops, "R")
+    eq(Trail.node(g, "A").notes, "dois", "replay grava a nota")
+    Trail.opPut(ops, { kind = "delete", rid = "R", nid = "A" })
+    eq(#ops, 1, "excluir absorve nota e status"); eq(ops[1].kind, "delete", "só o delete")
+    eq(Trail.canNotes(g, "A", "ok"), true, "nota válida")
+    eq(select(2, Trail.canNotes(g, "A", string.rep("x", Trail.MAX_NOTES + 1))),
+        "a nota passou do limite de 100 mil caracteres", "teto")
+    eq(select(2, Trail.canNotes(g, "Z", "x")), "o tópico não existe mais", "tópico sumiu")
+end)
+
+test("ordem de estudo: topológica por prereq, desempate pelo quadro, ciclo no fim", function()
+    local g = {
+        nodes = {
+            { id = "C", type = "topic", orderIndex = 0, posY = 0 },
+            { id = "A", type = "topic", orderIndex = 1, posY = 0 },
+            { id = "B", type = "topic", orderIndex = 1, posY = 5 },
+            { id = "G", type = "group", orderIndex = 0 },
+            { id = "X", type = "topic", orderIndex = 0 },
+            { id = "Y", type = "topic", orderIndex = 0 },
+        },
+        edges = {
+            { sourceId = "A", targetId = "C", kind = "prereq" },
+            { sourceId = "B", targetId = "C", kind = "suggested" },
+            { sourceId = "X", targetId = "Y", kind = "prereq" },
+            { sourceId = "Y", targetId = "X", kind = "prereq" },
+        },
+    }
+    local ids = {}
+    for _, n in ipairs(Trail.chapterOrder(g)) do ids[#ids + 1] = n.id end
+    -- C espera A; liberado, C ganha de B no quadro (orderIndex 0) — igual ao chapterOrder do EPUB.
+    eq(table.concat(ids, ","), "A,C,B,X,Y", "prereq ordena; suggested não; grupo fora; ciclo no fim")
+end)
+
+test("trilha: tempo restante, minutos por extenso, filtros e leitura em árvore", function()
+    local g = sampleGraph()
+    eq(Trail.remaining(g), nil, "sem estimativa nenhuma = nil")
+    g.nodes[1].estimateMinutes, g.nodes[2].estimateMinutes = 30, 60
+    g.nodes[1].status = "done"
+    eq(Trail.remaining(g), 60, "só os não concluídos")
+    eq(Trail.minutes(45) .. "|" .. Trail.minutes(120) .. "|" .. Trail.minutes(90), "45 min|2 h|1 h 30 min", "minutos")
+    local locked = Trail.locked(sampleGraph())
+    local b = Trail.node(sampleGraph(), "B")
+    eq(Trail.keep(b, "pending", locked), true, "B pendente")
+    eq(Trail.keep(b, "focus", locked), false, "modo foco esconde travado")
+    eq(Trail.keep(b, "done", locked), false, "não concluído")
+    local ids = {}
+    for _, n in ipairs(Trail.readingOrder(sampleGraph())) do ids[#ids + 1] = n.id end
+    eq(table.concat(ids, ","), "A,B,C,D", "grupo aberto no lugar")
+end)
+
+test("busca: título antes de conteúdo, sem diferença de maiúscula", function()
+    local g = sampleGraph()
+    g.nodes[3].content = "fala de Harmonia"
+    g.nodes[1].label = "Harmonia básica"
+    local hits = Trail.search(g, "harmonia", string.lower)
+    eq(#hits, 2, "dois tópicos"); eq(hits[1].where, "título", "A pelo título"); eq(hits[2].where, "conteúdo", "C pelo conteúdo")
+end)
+
+test("sequência: dias seguidos até hoje (UTC), 0 sem conclusão hoje; semana conta tópico uma vez", function()
+    local now = os.time{ year = 2026, month = 12, day = 2, hour = 12, isdst = false }
+    local function day(off) return os.date("!%Y-%m-%dT10:00:00.000Z", now - off * 86400) end
+    local ev = {
+        { roadmapId = "R", nodeId = "A", completedAt = day(0) },
+        { roadmapId = "R", nodeId = "A", completedAt = day(0) },
+        { roadmapId = "R", nodeId = "B", completedAt = day(1) },
+        { roadmapId = "S", nodeId = "C", completedAt = day(3) },
+        { roadmapId = "S", nodeId = "D", completedAt = day(9) },
+    }
+    eq(Trail.streak(ev, now), 2, "hoje e ontem; buraco no dia 2")
+    eq(Trail.streak({ ev[3] }, now), 0, "sem conclusão hoje = 0")
+    eq(Trail.week(ev, now), 3, "A uma vez, B, C; D ficou fora dos 7 dias")
+    eq(Trail.isoTime(os.date("!%Y-%m-%dT%H:%M:%S.000Z", now)), now, "ISO UTC volta ao mesmo instante")
+end)
+
+local function sampleKg()
+    return {
+        generatedAt = "2026-12-01T10:00:00.000Z",
+        quality = { score = 80 },
+        nodes = {
+            { id = "k1", label = "Escalas", status = "done", locked = false, x = 10, refs = { { roadmapId = "R", nodeId = "A" } },
+                resolvedRefs = { { roadmapId = "R", nodeId = "A", roadmapTitle = "Teoria", nodeLabel = "A", extra = 1 } } },
+            { id = "k2", label = "Acordes", status = "not_started", locked = false, note = "revisar",
+                resolvedRefs = { { roadmapId = "R", nodeId = "B", roadmapTitle = "Teoria", nodeLabel = "B" },
+                    { roadmapId = "S", nodeId = "X", roadmapTitle = "Violão", nodeLabel = "X" } } },
+            { id = "k3", label = "Harmonia", status = "not_started", locked = true, resolvedRefs = {} },
+            { id = "k4", label = "Oculto", status = "not_started", locked = false, hidden = true,
+                resolvedRefs = { { roadmapId = "S", nodeId = "Y", roadmapTitle = "Violão", nodeLabel = "Y" } } },
+        },
+        edges = {
+            { sourceId = "k1", targetId = "k2", kind = "prereq", reason = "base", explanation = "longa", confidence = 0.9 },
+            { sourceId = "k2", targetId = "k3", kind = "prereq", reason = "depois" },
+            { sourceId = "k2", targetId = "k1", kind = "related", reason = "repete k1" },
+            { sourceId = "k4", targetId = "k2", kind = "related" },
+        },
+        nextSteps = { mode = "degree", items = {
+            { nodeId = "k2", label = "Acordes", reason = "Libera 1 conceito", unlocks = { "k3" }, degree = 3 },
+            { nodeId = "a" }, { nodeId = "b" }, { nodeId = "c" }, { nodeId = "d" }, { nodeId = "e" },
+        } },
+        bridges = { { conceptId = "k2", reach = 2 } },
+    }
+end
+
+test("grafo da pasta: compacta (só o que o aparelho mostra), estados, graus e ocultos", function()
+    local kg = Trail.kgCompact(sampleKg())
+    eq(kg.quality, nil, "qualidade fora"); eq(kg.nodes[1].x, nil, "posição fora")
+    eq(kg.edges[1].confidence, nil, "confiança fora"); eq(kg.edges[1].explanation, "longa", "explicação fica")
+    eq(kg.nodes[1].refs[1].extra, nil, "ref só com os 4 campos"); eq(kg.nodes[2].note, "revisar", "nota fica")
+    eq(kg.nodes[4].hidden, true, "oculto sobrevive (conta no grau)")
+    eq(#kg.next.items, 5, "MAX_NEXT_STEPS"); eq(kg.next.mode, "degree", "modo"); eq(kg.next.items[1].unlocks, 1, "libera conta")
+    eq(kg.bridges[1].conceptId, "k2", "ponte")
+    eq(Trail.kgDegree(kg).k2, 4, "grau conta aresta de oculto, como o degreeMap")
+    local by = Trail.kgByState(kg)
+    eq(#by.available .. #by.locked .. #by.done .. by.hidden, "1111", "um por estado + 1 oculto")
+    eq(Trail.kgState(kg.nodes[3]), "locked", "travado")
+end)
+
+test("grafo da pasta: vizinhos sem oculto nem repetição; conceitos do tópico; conecta com", function()
+    local kg = Trail.kgCompact(sampleKg())
+    local nb = Trail.kgNeighbors(kg, "k2")
+    eq(nb.needs[1].node.id, "k1", "depende de k1"); eq(nb.needs[1].edge.reason, "base", "com o motivo")
+    eq(nb.unlocks[1].node.id, "k3", "libera k3")
+    eq(#nb.related, 0, "related a k1 não repete; k4 oculto some")
+    eq(#Trail.kgConceptsOfTopic(kg, "S", "Y"), 0, "conceito oculto não ancora")
+    eq(Trail.kgConceptsOfTopic(kg, "R", "A")[1].id, "k1", "A → Escalas")
+    local links = Trail.kgConnects(kg, "R", "A")
+    eq(#links, 1, "outra trilha só"); eq(links[1].ref.nodeId, "X", "Violão › X"); eq(links[1].concept.id, "k2", "via Acordes")
+end)
+
 test("main.lua e _meta.lua compilam (LuaJIT / Lua 5.1)", function()
     assert(loadfile("arborr.koplugin/main.lua"))
     assert(loadfile("arborr.koplugin/_meta.lua"))

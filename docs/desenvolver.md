@@ -32,12 +32,16 @@ pareamento pela API. Os prints do celular/navegador saem do Arborr web com Playw
 # Arborr local no ar (API + web) e uma conta de teste:
 ARBORR_EMAIL=... ARBORR_PASSWORD=... make prints
 
-# Só o navegador (parear + Início → tópico → checklist → status → excluir → sem Wi-Fi), prints 30–44.
+# Só o navegador (parear + Início → tópico → checklist → status → excluir → ver/ordem de estudo →
+# notas → grafo da pasta → conceito → conexões → busca → baixar tudo → sem Wi-Fi → continuar
+# lendo), prints 30–42, 44–62.
 # A conta de teste precisa das trilhas de exemplo (`make seed` no backend); o `--preparar` do
 # aprovar.py devolve "Fundamentos de Teoria Musical" ao estado do seed e recria o "Rascunho".
 ARBORR_TOUR_ONLY=navegador ARBORR_EMAIL=... ARBORR_PASSWORD=... tools/simulador-kindle/rodar.sh
 
-# Outras telas (responsividade): Início, trilha e tópico com sufixo no nome do print.
+# Outras telas (responsividade): Início, trilha, tópico, grafo (em modo escuro) e conceito, com
+# sufixo no nome do print. Versionados: 30/32/34/48/49 com -basic e -pw12; deitado (SIM_W > SIM_H)
+# é só conferência.
 SIM_W=600 SIM_H=800 SIM_DPI=167 ARBORR_TOUR_TAG=-basic ARBORR_TOUR_ONLY=navegador ... rodar.sh
 SIM_W=1264 SIM_H=1680 SIM_DPI=300 ARBORR_TOUR_TAG=-pw12 ARBORR_TOUR_ONLY=navegador ... rodar.sh
 

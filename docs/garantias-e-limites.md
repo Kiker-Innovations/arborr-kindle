@@ -13,9 +13,11 @@ O que o plugin nunca faz e os limites conhecidos. Instalação no [README](../RE
 - **Não guarda a sua senha.** O aparelho recebe um token próprio, que você revoga em
   arborr.com.br/kindle a qualquer momento.
 - **Não mexe na sua conta Amazon** nem abre livros com DRM (o KOReader não abre KFX/DRM).
-- **Não exclui trilha nem pasta, nem edita texto.** Pelo Kindle dá para marcar status/checklist e
-  excluir um tópico (com confirmação); o resto é só no Arborr web. É também o limite de um token
-  roubado do aparelho.
+- **Não exclui trilha nem pasta, nem edita título ou conteúdo.** Pelo Kindle dá para marcar
+  status/checklist, escrever as **notas** de um tópico e excluir um tópico (com confirmação); o
+  resto é só no Arborr web. É também o limite de um token roubado do aparelho.
+- **Não organiza o grafo de conhecimento.** No Kindle ele é só leitura: gerar, fixar, esconder ou
+  editar ligações é no Arborr web.
 
 ## Limites conhecidos
 
@@ -39,3 +41,17 @@ O que o plugin nunca faz e os limites conhecidos. Instalação no [README](../RE
 - **Sem leitor de tela**: o KOReader não tem um, e o VoiceView do Kindle só funciona nas telas da
   Amazon. O plugin compensa no que dá: estado sempre por extenso, alvos de toque grandes, navegação
   por teclas (Kindle 4, Oasis, Voyage) e o tamanho de letra que você escolheu.
+- **O estado dos conceitos do grafo vem do Arborr.** O Kindle não recalcula: depois de uma ação sem
+  Wi-Fi, o grafo avisa "pode estar desatualizado" até ser baixado de novo.
+- **Notas: último a gravar vence.** Uma nota escrita sem Wi-Fi substitui, quando chegar, a que você
+  escreveu no web nesse meio-tempo. Limite de 100 mil caracteres por nota.
+- **Busca e "Conecta com" só olham o que está guardado no Kindle** (use "Baixar tudo para ler sem
+  Wi-Fi"). A busca diferencia acento ("musica" não acha "Música").
+- **A sequência de dias conta em UTC** (igual ao web): perto da meia-noite, o "hoje" pode ser outro.
+  Conclusões feitas sem Wi-Fi entram na sequência depois que a fila é enviada.
+- **Ordem de estudo = a do EPUB**: pré-requisito ligado a uma **categoria** (e não a um tópico) não
+  entra na ordem — o tópico aparece pela posição no quadro.
+- **"Continuar lendo" precisa que o livro tenha sido aberto neste Kindle** a partir da 0.5 (é quando
+  o plugin aprende onde o arquivo está).
+- **Altura das linhas** segue o "itens por página" do KOReader (Configurações › Documentos): em
+  telas pequenas deitadas, diminua os itens por página para ter alvos de toque maiores.
