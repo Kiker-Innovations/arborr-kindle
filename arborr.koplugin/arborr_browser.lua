@@ -14,6 +14,7 @@ Os dados (cache, fila, rede) são do plugin (`main.lua`): esta tela só lê e pe
 
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
+local Event = require("ui/event")
 local InfoMessage = require("ui/widget/infomessage")
 local Menu = require("ui/widget/menu")
 local TextViewer = require("ui/widget/textviewer")
@@ -26,6 +27,17 @@ local TYPE = { book = "Livro", article = "Artigo", video = "Vídeo", course = "C
 
 local function notify(text, timeout)
     UIManager:show(InfoMessage:new{ text = text, timeout = timeout })
+end
+
+--- Modo escuro = o "Modo noturno" do próprio KOReader (inverte a tela toda, vale para o leitor e a
+--- biblioteca e fica salvo). Usar o evento nativo em vez de cor própria: e-ink é tons de cinza, e o
+--- HTML do tópico, os diálogos e as listas invertem juntos sem nenhuma cor nossa.
+local function nightLabel()
+    return G_reader_settings:isTrue("night_mode") and "Modo claro" or "Modo escuro"
+end
+
+local function toggleNight()
+    UIManager:broadcastEvent(Event:new("ToggleNightMode"))
 end
 
 local function str(v) return type(v) == "string" and v ~= "" and v or nil end
@@ -104,7 +116,7 @@ local Browser = Menu:extend{
     is_borderless = true,
     is_popout = false,
     title_bar_fm_style = true,
-    title_bar_left_icon = "appbar.menu",
+    title_bar_left_icon = "appbar.contrast", -- modo claro/escuro em 1 toque, em toda tela
     title_shrink_font_to_fit = true,
 }
 
@@ -240,6 +252,7 @@ function Browser:homeItems(idx)
         items[#items + 1] = { text = "Nenhuma trilha ainda. Crie a primeira em arborr.com.br.",
             select_enabled = false }
     end
+    items[#items + 1] = { text = "Atualizar do Arborr", mandatory = "›", refresh = true }
     return items
 end
 
@@ -342,6 +355,8 @@ function Browser:onMenuSelect(item)
     if item.select_enabled == false then return true end
     if item.topic then
         self:openTopic(item.topic.rid, item.topic.nid)
+    elseif item.refresh then
+        self.plugin:refreshAll(function() self:refresh(true) end)
     elseif item.go then
         self:go(item.go)
     end
@@ -375,26 +390,9 @@ function Browser:onMenuHold(item)
     return true
 end
 
---- Ícone ☰ do título: atualizar tudo e sincronizar.
+--- Ícone ◐ do título: alterna modo claro/escuro (o X fecha; "Atualizar do Arborr" está no Início).
 function Browser:onLeftButtonTap()
-    local dialog
-    local pending = self.plugin:pendingActions()
-    dialog = ButtonDialog:new{
-        title = pending > 0 and T("%1 ação(ões) esperando rede.", pending) or "Tudo enviado ao Arborr.",
-        title_align = "center",
-        buttons = {
-            { { text = "Atualizar do Arborr", callback = function()
-                UIManager:close(dialog)
-                self.plugin:refreshAll(function() self:refresh(true) end)
-            end } },
-            { { text = "Fechar o Arborr", callback = function()
-                UIManager:close(dialog)
-                UIManager:close(self)
-            end } },
-            { { text = "Cancelar", callback = function() UIManager:close(dialog) end } },
-        },
-    }
-    UIManager:show(dialog)
+    toggleNight()
     return true
 end
 
@@ -424,8 +422,18 @@ function Browser:openTopic(rid, nid)
         buttons_table = { {
             { id = "state", text = stateLabel(g, n), callback = function() self:stateDialog(rid, nid, viewer) end },
             { text = "Excluir tópico", callback = function() self:confirmDelete(rid, nid, viewer) end },
+            { id = "night", text = nightLabel(), callback = toggleNight },
         } },
     }
+    -- O modo pode mudar por fora (ícone do checklist, gesto, menu do KOReader): o rótulo segue. O
+    -- broadcast chega aqui ANTES do KOReader gravar o modo novo — por isso lê no próximo tick.
+    function viewer.onToggleNightMode()
+        UIManager:nextTick(function()
+            local btn = viewer.button_table:getButtonById("night")
+            btn:setText(nightLabel(), btn.width)
+            UIManager:setDirty(viewer, "ui")
+        end)
+    end
     UIManager:show(viewer)
 end
 
@@ -497,6 +505,8 @@ function Browser:checklist(rid, nid, viewer)
         is_borderless = true,
         is_popout = false,
         title_bar_fm_style = true,
+        title_bar_left_icon = "appbar.contrast",
+        onLeftButtonTap = toggleNight,
         onMenuSelect = function(_, item)
             local ok = self.plugin:act({ kind = "check", rid = rid, nid = nid, id = item.res.id,
                 checked = item.res.checked ~= true })

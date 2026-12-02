@@ -49,13 +49,14 @@ Dá para pôr num gesto: Configurações › Gestos › **Arborr: abrir trilhas*
 
 - **Início**: "Continuar" (o último tópico que você abriu), "Estudar agora" (a recomendação de cada
   pasta, que vem do grafo de conhecimento dela) e as pastas com quantos tópicos você já concluiu.
-  O subtítulo diz quando foi a última atualização e se há ações esperando rede.
+  O subtítulo diz quando foi a última atualização e se há ações esperando rede; o último item,
+  **Atualizar do Arborr**, manda a fila e baixa pastas e trilhas de novo.
 - **Pasta** → subpastas e trilhas, cada uma com `concluídos/total · %`.
 - **Trilha** → "Próximo" (o primeiro tópico destravado que falta), as categorias (em negrito, com o
   progresso delas) e os tópicos. O estado está escrito ao lado: **✓ Concluído**, **◐ Em andamento**,
   **○ Não iniciado** ou **Travado** (falta um pré-requisito) — nunca só um símbolo.
 - **Voltar**: a seta no canto de baixo, a tecla Voltar, ou o X do título (sobe um nível; no Início,
-  fecha). O ☰ do título tem **Atualizar do Arborr** e **Fechar o Arborr**.
+  fecha). O ◐ do título liga e desliga o modo escuro (abaixo).
 
 | Início | Pasta | Trilha | Categoria |
 |---|---|---|---|
@@ -69,6 +70,19 @@ citações) abre formatado, com o estado, a estimativa e a trilha no topo, e o c
 markdown aparece como texto simples.
 
 <img src="prints/34-topico.png" alt="Conteúdo do tópico Escalas Maiores e Menores formatado" width="300">
+
+### Modo claro e modo escuro
+
+Um toque no **◐** do canto esquerdo do título (Início, pastas, trilhas e checklist) troca entre
+texto escuro em fundo claro e texto claro em fundo escuro. Dentro de um tópico, o botão
+**Modo escuro** / **Modo claro** no rodapé faz o mesmo e sempre diz para qual modo vai. É o "Modo
+noturno" do próprio KOReader: vale para a tela toda (biblioteca e livros também), fica salvo ao
+desligar o Kindle e pode ser trocado também pelo menu do KOReader ou por um gesto — o botão do
+tópico acompanha.
+
+| Trilha no modo escuro | Tópico no modo escuro |
+|---|---|
+| <img src="prints/45-modo-escuro.png" alt="Lista da trilha em texto claro sobre fundo escuro, com o ícone de contraste no título" width="300"> | <img src="prints/46-topico-escuro.png" alt="Conteúdo do tópico no modo escuro com o botão Modo claro no rodapé" width="300"> |
 
 ### Marcar status e checklist
 
